@@ -319,6 +319,55 @@ public sealed class InteractionRangeTests
         Assert.Equal("Seeking", frontier.TreasureFollowerCofferSeekStateName);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CenoteMapOpenerDoesNotRouteBackToTheOtherDoorAfterPassingThrough(bool duringResultWindow)
+    {
+        var context = TestDutyContextFactory.Create(DutyCategory.TreasureDungeon, territoryId: 1209, cfcId: 993);
+        var points = TreasureDungeonData.BuildRoutePoints(context.TerritoryTypeId, context.MapId);
+        var left = Assert.Single(points, point => point.TreasureRoomIndex == 2 && point.TreasurePassageGroup == "Left");
+        var right = Assert.Single(points, point => point.TreasureRoomIndex == 2 && point.TreasurePassageGroup == "Right");
+        var through = left.Position - new Vector3(0, 0, 10);
+        using var fixture = new HyperFixatedTargetExecutionTests.Fixture(through, includeObservationMemory: true);
+        var frontier = fixture.Frontier;
+        var apply = typeof(DungeonFrontierService).GetMethod("TryApplyTreasureRouteTarget", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var handle = typeof(ExecutionService).GetMethod("TryHoldPendingProgressionInteractResult", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var door = Observed("left", 91, "Vault Door", left.Position, InteractableClass.TreasureDoor);
+        var observation = new ObservationSnapshot
+        {
+            LiveMonsters = [], LiveFollowTargets = [], MonsterGhosts = [],
+            LiveInteractables = [Observed("optional", 93, "Optional object", points[0].Position, InteractableClass.Optional)],
+            InteractableGhosts = [door, Observed("right", 92, "Vault Door", right.Position, InteractableClass.TreasureDoor)],
+        };
+        var planner = new PlannerSnapshot
+        {
+            Mode = PlannerMode.Progression, ObjectiveKind = PlannerObjectiveKind.Frontier,
+            Objective = right.Name, Explanation = "Fabricated frontier tick.", CapturedAtUtc = DateTime.UtcNow,
+        };
+
+        frontier.Update(context, ObservationSnapshot.Empty);
+        frontier.MarkVisited(points[0], points[0].Position);
+        apply.Invoke(frontier, [context, points, left.Position + new Vector3(0, 0, 7), null, true]);
+        Assert.Equal(left.Key, frontier.CurrentTarget?.Key);
+        apply.Invoke(frontier, [context, points, left.Position, left, true]);
+        Assert.Equal(right.Key, frontier.CurrentTarget?.Key);
+
+        WritePrivateField(fixture.Execution, "pendingProgressionInteractable", door);
+        WritePrivateField(fixture.Execution, "pendingProgressionInteractResultUntilUtc",
+            duringResultWindow ? DateTime.UtcNow.AddMinutes(1) : DateTime.MinValue);
+        WritePrivateField(fixture.Execution, "pendingTreasureDoorTransitionPoint", new DungeonFrontierPoint
+        {
+            Key = "follow-through:left", Name = "Left door follow-through", Position = through,
+            LevelRowId = 0, MapId = context.MapId, ArrivalRadiusXz = 2,
+        });
+        Assert.True((bool)handle.Invoke(fixture.Execution, [context, planner, observation, "Test"])!);
+        Assert.Null(ReadPrivateField<ObservedInteractable?>(fixture.Execution, "pendingProgressionInteractable"));
+
+        apply.Invoke(frontier, [context, points, through, right, true]);
+        Assert.Equal(3, frontier.CurrentTarget?.TreasureRoomIndex);
+    }
+
     private static ObservedInteractable Observed(string key, ulong id, string name, Vector3 position,
         InteractableClass classification = InteractableClass.TreasureCoffer,
         Dalamud.Game.ClientState.Objects.Enums.ObjectKind kind = Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventObj)

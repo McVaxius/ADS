@@ -4794,6 +4794,7 @@ public sealed partial class ExecutionService
                     if (reachedTreasureDoorTransitionPoint)
                     {
                         observationMemoryService.MarkProgressionInteractionSent(context, pendingInteractable);
+                        dungeonFrontierService.RetireCenotePassageAfterFollowThrough(context, pendingInteractable);
                         TryRetirePendingSatisfiedManualDestination(pendingInteractable, playerPosition);
                         ClearInteractableCommitment();
                     }
@@ -4876,6 +4877,7 @@ public sealed partial class ExecutionService
                 if (reachedTreasureDoorTransitionPointAfterWindow)
                 {
                     observationMemoryService.MarkProgressionInteractionSent(context, pendingInteractable);
+                    dungeonFrontierService.RetireCenotePassageAfterFollowThrough(context, pendingInteractable);
                     TryRetirePendingSatisfiedManualDestination(pendingInteractable, playerPosition);
                     ClearInteractableCommitment();
                 }

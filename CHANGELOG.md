@@ -1,3 +1,7 @@
+Upcoming
+
+- **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
+
 2026-11-28 - 2.0.0.36 - On-demand VFX tracking
 
 - **Reduced idle VFX memory use.** ADS tracks visual effects during treasure duties and while the VFX Explorer is open.

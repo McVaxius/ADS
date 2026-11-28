@@ -1064,6 +1064,25 @@ public sealed class DungeonFrontierService
         return markedCount;
     }
 
+    internal void RetireCenotePassageAfterFollowThrough(DutyContextSnapshot context, ObservedInteractable door)
+    {
+        if (context.TerritoryTypeId != 1209 || context.ContentFinderConditionId != 993
+            || activeDutyKey != GetDutyKey(context) || TreasureDungeonRole != ADS.Models.TreasureDungeonRole.MapOpener
+            || door.Classification != InteractableClass.TreasureDoor || !MatchesCurrentMap(context.MapId, door.MapId))
+            return;
+
+        var passage = TreasureDungeonData.FindNearestDoorTransition(context.TerritoryTypeId, context.MapId, door.Position);
+        if (passage is null || GetHorizontalDistance(passage.Position, door.Position) > passage.ArrivalRadiusXz
+            || MathF.Abs(passage.Position.Y - door.Position.Y) > FrontierVisitVerticalCap)
+            return;
+
+        foreach (var point in TreasureDungeonData.BuildRoutePoints(context.TerritoryTypeId, context.MapId))
+        {
+            if (point.IsTreasurePassageCandidate && point.TreasureRoomIndex == passage.TreasureRoomIndex)
+                visitedFrontierKeys.Add(point.Key);
+        }
+    }
+
     public void MarkVisited(DungeonFrontierPoint point, Vector3 playerPosition)
     {
         if (point.IsAreaBoundary)
