@@ -15,11 +15,13 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
 {
     private const int MaxRows = 1000;
     private const int MaxPendingRows = 4096;
+    private const int MaxTrackedEffects = 4096;
     private const int MaxEventsPerUpdate = 64;
     private const int BacklogLogThreshold = 128;
     private const int MaxPathChars = 512;
     private const float HigherLowerNearbyRadius = 80f;
     private static readonly TimeSpan BacklogLogInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan TrackedEffectLifetime = TimeSpan.FromSeconds(30);
 
     private readonly IObjectTable objectTable;
     private readonly IClientState clientState;
@@ -29,9 +31,11 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
     private readonly Queue<RawVfxEvent> pending = new();
     private readonly List<VfxEventRow> rows = new();
     private readonly Dictionary<nint, KnownVfx> knownVfx = new();
+    private volatile CaptureScope? captureScope;
     private HigherLowerCardVfxSolverService? cardSolver;
     private ulong rowSequence;
     private DateTime nextBacklogLogUtc = DateTime.MinValue;
+    private DateTime nextTrackedPruneUtc;
     private int lastTrackedSnapshotCount;
 
     public HigherLowerVfxTraceService(
@@ -44,12 +48,6 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
         this.clientState = clientState;
         this.diagnostics = diagnostics;
         this.log = log;
-
-        ActorVfx.ActorVfxCreateEvent += OnActorVfxCreate;
-        ActorVfx.ActorVfxDtorEvent += OnActorVfxDtor;
-        StaticVfx.StaticVfxCreateEvent += OnStaticVfxCreate;
-        StaticVfx.StaticVfxRunEvent += OnStaticVfxRun;
-        StaticVfx.StaticVfxDtorEvent += OnStaticVfxDtor;
     }
 
     public void AttachCardSolver(HigherLowerCardVfxSolverService solver)
@@ -67,6 +65,41 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
     public int LastTrackedSnapshotCount
         => lastTrackedSnapshotCount;
 
+    public void SetCaptureScope(uint territoryId, bool enabled)
+    {
+        lock (gate)
+        {
+            var previous = captureScope;
+            if (enabled ? previous?.TerritoryId == territoryId : previous == null)
+                return;
+
+            // A callback already in progress may only enqueue into the scope it started in.
+            captureScope = enabled ? new CaptureScope(territoryId) : null;
+            pending.Clear();
+            pending.TrimExcess();
+            knownVfx.Clear();
+            knownVfx.TrimExcess();
+            lastTrackedSnapshotCount = 0;
+
+            if (previous == null)
+            {
+                ActorVfx.ActorVfxCreateEvent += OnActorVfxCreate;
+                ActorVfx.ActorVfxDtorEvent += OnActorVfxDtor;
+                StaticVfx.StaticVfxCreateEvent += OnStaticVfxCreate;
+                StaticVfx.StaticVfxRunEvent += OnStaticVfxRun;
+                StaticVfx.StaticVfxDtorEvent += OnStaticVfxDtor;
+            }
+            else if (!enabled)
+            {
+                ActorVfx.ActorVfxCreateEvent -= OnActorVfxCreate;
+                ActorVfx.ActorVfxDtorEvent -= OnActorVfxDtor;
+                StaticVfx.StaticVfxCreateEvent -= OnStaticVfxCreate;
+                StaticVfx.StaticVfxRunEvent -= OnStaticVfxRun;
+                StaticVfx.StaticVfxDtorEvent -= OnStaticVfxDtor;
+            }
+        }
+    }
+
     public IReadOnlyList<VfxEventRow> GetRowsSnapshot()
     {
         lock (gate)
@@ -75,28 +108,27 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
 
     public IReadOnlyList<TrackedVfxRow> GetTrackedSnapshot(DutyContextSnapshot context)
     {
-        List<VfxInfo> tracked;
-        try
+        var now = DateTime.UtcNow;
+        List<KeyValuePair<nint, KnownVfx>> tracked;
+        lock (gate)
         {
-            tracked = VfxManager.TrackedEffects.ToList();
-        }
-        catch (Exception ex)
-        {
-            log.Warning(ex, "[ADS][VFX] Failed to snapshot tracked VFX list.");
-            lastTrackedSnapshotCount = 0;
-            return [];
+            if (knownVfx.Count == 0)
+            {
+                lastTrackedSnapshotCount = 0;
+                return [];
+            }
+
+            PruneTrackedEffects(now);
+            tracked = knownVfx.ToList();
         }
 
         var result = new List<TrackedVfxRow>(tracked.Count);
-        foreach (var effect in tracked)
+        foreach (var (pointer, effect) in tracked)
         {
-            if (effect.Placement == null)
-                continue;
-
-            var path = effect.Path ?? string.Empty;
-            var caster = ResolveObject(effect.CasterID);
-            var target = ResolveObject(effect.TargetID);
-            var distance = GetDistance(effect.Placement.Position);
+            var path = effect.Path;
+            var caster = ResolveObject(effect.CasterId);
+            var target = ResolveObject(effect.TargetId);
+            var distance = GetDistance(effect.Position);
             var relevant = IsHigherLowerRelevant(
                 effect.IsStatic,
                 path,
@@ -104,25 +136,25 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
                 target,
                 context,
                 distance);
-            var cardProbe = cardSolver?.FindTrackedProbe(path, effect.VfxID, effect.Placement.Position);
+            var cardProbe = cardSolver?.FindTrackedProbe(path, (long)pointer, effect.Position);
             if (cardProbe == null && IsKnownCardVfxPath(path))
-                cardProbe = cardSolver?.BuildProbe(path, (nint)effect.VfxID, effect.Placement.Position, DateTime.UtcNow, context);
+                cardProbe = cardSolver?.BuildProbe(path, pointer, effect.Position, now, context);
             var cardFields = BuildTrackedCardFields(path, cardProbe);
 
             result.Add(new TrackedVfxRow(
                 Path: path,
-                VfxId: effect.VfxID,
-                CasterId: effect.CasterID,
-                TargetId: effect.TargetID,
-                CasterLabel: BuildObjectLabel(effect.CasterID, caster),
-                TargetLabel: BuildObjectLabel(effect.TargetID, target),
+                VfxId: (long)pointer,
+                CasterId: effect.CasterId,
+                TargetId: effect.TargetId,
+                CasterLabel: BuildObjectLabel(effect.CasterId, caster),
+                TargetLabel: BuildObjectLabel(effect.TargetId, target),
                 TerritoryId: context.TerritoryTypeId != 0 ? context.TerritoryTypeId : clientState.TerritoryType,
                 MapId: context.MapId,
-                Position: effect.Placement.Position,
-                Scale: effect.Placement.Scale,
-                Rotation: new VfxRotation(effect.Placement.Rotation.X, effect.Placement.Rotation.Y, effect.Placement.Rotation.Z, effect.Placement.Rotation.W),
+                Position: effect.Position,
+                Scale: effect.Scale,
+                Rotation: effect.Rotation,
                 Distance: distance,
-                AgeSeconds: effect.AgeSeconds,
+                AgeSeconds: (float)Math.Max(0, (now - effect.LastSeenUtc).TotalSeconds),
                 IsStatic: effect.IsStatic,
                 HasRun: effect.HasRun,
                 HigherLowerRelevant: relevant,
@@ -151,18 +183,28 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
         }
     }
 
-    public void Update(DutyContextSnapshot context, bool allowProcessing)
+    public void Update(DutyContextSnapshot context, bool allowProcessing, bool explorerOpen)
     {
         List<RawVfxEvent> drained;
         var pendingBefore = 0;
         var pendingAfter = 0;
         lock (gate)
         {
+            if (knownVfx.Count > 0)
+            {
+                var now = DateTime.UtcNow;
+                if (now >= nextTrackedPruneUtc)
+                {
+                    PruneTrackedEffects(now);
+                    nextTrackedPruneUtc = now.AddSeconds(1);
+                }
+            }
+
             if (pending.Count == 0)
                 return;
 
             pendingBefore = pending.Count;
-            if (!allowProcessing)
+            if (!allowProcessing && !explorerOpen)
             {
                 pending.Clear();
                 LogBacklogIfNeeded(context, pendingBefore, processed: 0, remaining: 0, dropped: pendingBefore, "idle-drop");
@@ -188,9 +230,12 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
                     rows.RemoveAt(0);
             }
 
-            diagnostics.RecordVfxEvent(row);
-            if (probe != null)
-                cardSolver?.RecordProbe(probe);
+            if (allowProcessing)
+            {
+                diagnostics.RecordVfxEvent(row);
+                if (probe != null)
+                    cardSolver?.RecordProbe(probe);
+            }
         }
     }
 
@@ -213,34 +258,34 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
     }
 
     public void Dispose()
-    {
-        ActorVfx.ActorVfxCreateEvent -= OnActorVfxCreate;
-        ActorVfx.ActorVfxDtorEvent -= OnActorVfxDtor;
-        StaticVfx.StaticVfxCreateEvent -= OnStaticVfxCreate;
-        StaticVfx.StaticVfxRunEvent -= OnStaticVfxRun;
-        StaticVfx.StaticVfxDtorEvent -= OnStaticVfxDtor;
-    }
+        => SetCaptureScope(0, enabled: false);
 
     private void OnActorVfxCreate(nint vfxPtr, nint vfxPathPtr, nint casterAddress, nint targetAddress, float a4, byte a5, ushort a6, byte a7)
     {
+        if (captureScope is not { } scope || vfxPtr == nint.Zero)
+            return;
+
         try
         {
             var snapshot = ReadVfxSnapshot(vfxPtr);
-            var raw = RawVfxEvent.Create(
+            var raw = new RawVfxEvent(
                 VfxEventKind.ActorCreate,
                 vfxPtr,
                 ReadPath(vfxPathPtr),
-                snapshot.ActorCasterId,
-                snapshot.ActorTargetId,
+                ResolveActorId(snapshot.ActorCasterId, casterAddress),
+                ResolveActorId(snapshot.ActorTargetId, targetAddress),
                 snapshot.Position,
                 snapshot.Scale,
                 snapshot.Rotation,
-                isStatic: false,
-                hasRun: true,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"casterAddress=0x{casterAddress:X} targetAddress=0x{targetAddress:X} a4={a4:0.###} a5={a5} a6={a6} a7={a7} actorCaster=0x{snapshot.ActorCasterId:X} actorTarget=0x{snapshot.ActorTargetId:X}"));
-            Enqueue(raw);
+                IsStatic: false,
+                HasRun: true,
+                CasterAddress: casterAddress,
+                TargetAddress: targetAddress,
+                FloatArgument: a4,
+                ActorA5: a5,
+                ActorA6: a6,
+                ActorA7: a7);
+            Enqueue(scope, raw);
         }
         catch (Exception ex)
         {
@@ -250,10 +295,13 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
 
     private void OnActorVfxDtor(nint actorVfxAddress)
     {
+        if (captureScope is not { } scope || actorVfxAddress == nint.Zero)
+            return;
+
         try
         {
             var snapshot = ReadVfxSnapshot(actorVfxAddress);
-            var raw = RawVfxEvent.Create(
+            var raw = new RawVfxEvent(
                 VfxEventKind.ActorDtor,
                 actorVfxAddress,
                 string.Empty,
@@ -262,12 +310,9 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
                 snapshot.Position,
                 snapshot.Scale,
                 snapshot.Rotation,
-                isStatic: false,
-                hasRun: true,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"actorCaster=0x{snapshot.ActorCasterId:X} actorTarget=0x{snapshot.ActorTargetId:X}"));
-            Enqueue(raw, removeKnownAfterEnqueue: true);
+                IsStatic: false,
+                HasRun: true);
+            Enqueue(scope, raw);
         }
         catch (Exception ex)
         {
@@ -277,24 +322,25 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
 
     private void OnStaticVfxCreate(nint vfxPtr, string path, string systemSource)
     {
+        if (captureScope is not { } scope || vfxPtr == nint.Zero)
+            return;
+
         try
         {
             var snapshot = ReadVfxSnapshot(vfxPtr);
-            var raw = RawVfxEvent.Create(
+            var raw = new RawVfxEvent(
                 VfxEventKind.StaticCreate,
                 vfxPtr,
-                path,
+                path ?? string.Empty,
                 snapshot.StaticCasterId,
                 snapshot.StaticTargetId,
                 snapshot.Position,
                 snapshot.Scale,
                 snapshot.Rotation,
-                isStatic: true,
-                hasRun: false,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"systemSource='{Escape(systemSource ?? string.Empty)}' staticCaster=0x{snapshot.StaticCasterId:X} staticTarget=0x{snapshot.StaticTargetId:X}"));
-            Enqueue(raw);
+                IsStatic: true,
+                HasRun: false,
+                StaticSystemSource: systemSource);
+            Enqueue(scope, raw);
         }
         catch (Exception ex)
         {
@@ -304,10 +350,13 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
 
     private void OnStaticVfxRun(nint staticVfxAddress, float a1, uint a2)
     {
+        if (captureScope is not { } scope || staticVfxAddress == nint.Zero)
+            return;
+
         try
         {
             var snapshot = ReadVfxSnapshot(staticVfxAddress);
-            var raw = RawVfxEvent.Create(
+            var raw = new RawVfxEvent(
                 VfxEventKind.StaticRun,
                 staticVfxAddress,
                 string.Empty,
@@ -316,12 +365,11 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
                 snapshot.Position,
                 snapshot.Scale,
                 snapshot.Rotation,
-                isStatic: true,
-                hasRun: true,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"a1={a1:0.###} a2=0x{a2:X8} staticCaster=0x{snapshot.StaticCasterId:X} staticTarget=0x{snapshot.StaticTargetId:X}"));
-            Enqueue(raw);
+                IsStatic: true,
+                HasRun: true,
+                FloatArgument: a1,
+                StaticRunFlags: a2);
+            Enqueue(scope, raw);
         }
         catch (Exception ex)
         {
@@ -331,10 +379,13 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
 
     private void OnStaticVfxDtor(nint staticVfxAddress)
     {
+        if (captureScope is not { } scope || staticVfxAddress == nint.Zero)
+            return;
+
         try
         {
             var snapshot = ReadVfxSnapshot(staticVfxAddress);
-            var raw = RawVfxEvent.Create(
+            var raw = new RawVfxEvent(
                 VfxEventKind.StaticDtor,
                 staticVfxAddress,
                 string.Empty,
@@ -343,12 +394,9 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
                 snapshot.Position,
                 snapshot.Scale,
                 snapshot.Rotation,
-                isStatic: true,
-                hasRun: true,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"staticCaster=0x{snapshot.StaticCasterId:X} staticTarget=0x{snapshot.StaticTargetId:X}"));
-            Enqueue(raw, removeKnownAfterEnqueue: true);
+                IsStatic: true,
+                HasRun: true);
+            Enqueue(scope, raw);
         }
         catch (Exception ex)
         {
@@ -356,16 +404,20 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
         }
     }
 
-    private void Enqueue(RawVfxEvent raw, bool removeKnownAfterEnqueue = false)
+    private void Enqueue(CaptureScope scope, RawVfxEvent raw)
     {
         lock (gate)
         {
-            if (raw.Pointer != nint.Zero && knownVfx.TryGetValue(raw.Pointer, out var known))
+            if (!ReferenceEquals(scope, captureScope))
+                return;
+
+            var isCreate = raw.Kind is VfxEventKind.ActorCreate or VfxEventKind.StaticCreate;
+            if (!isCreate && knownVfx.TryGetValue(raw.Pointer, out var known))
                 raw = raw with
                 {
                     Path = string.IsNullOrWhiteSpace(raw.Path) ? known.Path : raw.Path,
-                    CasterId = raw.CasterId == 0 ? known.CasterId : raw.CasterId,
-                    TargetId = raw.TargetId == 0 ? known.TargetId : raw.TargetId,
+                    CasterId = raw.CasterId is 0 or ulong.MaxValue ? known.CasterId : raw.CasterId,
+                    TargetId = raw.TargetId is 0 or ulong.MaxValue ? known.TargetId : raw.TargetId,
                     Position = raw.Position == Vector3.Zero ? known.Position : raw.Position,
                     Scale = raw.Scale == Vector3.Zero ? known.Scale : raw.Scale,
                     Rotation = raw.Rotation.IsZero ? known.Rotation : raw.Rotation,
@@ -375,24 +427,38 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
             while (pending.Count > MaxPendingRows)
                 pending.Dequeue();
 
-            if (raw.Pointer != nint.Zero)
+            if (raw.Kind is VfxEventKind.ActorDtor or VfxEventKind.StaticDtor)
             {
-                if (removeKnownAfterEnqueue)
-                {
-                    knownVfx.Remove(raw.Pointer);
-                }
-                else
-                {
-                    knownVfx[raw.Pointer] = new KnownVfx(
-                        raw.Path,
-                        raw.CasterId,
-                        raw.TargetId,
-                        raw.IsStatic,
-                        raw.Position,
-                        raw.Scale,
-                        raw.Rotation);
-                }
+                knownVfx.Remove(raw.Pointer);
+                return;
             }
+
+            if (knownVfx.Count >= MaxTrackedEffects && !knownVfx.ContainsKey(raw.Pointer))
+            {
+                PruneTrackedEffects(raw.TimestampUtc);
+                if (knownVfx.Count >= MaxTrackedEffects)
+                    return;
+            }
+
+            knownVfx[raw.Pointer] = new KnownVfx(
+                raw.Path,
+                raw.CasterId,
+                raw.TargetId,
+                raw.IsStatic,
+                raw.Position,
+                raw.Scale,
+                raw.Rotation,
+                raw.HasRun,
+                raw.TimestampUtc);
+        }
+    }
+
+    private void PruneTrackedEffects(DateTime now)
+    {
+        foreach (var (pointer, effect) in knownVfx)
+        {
+            if (now - effect.LastSeenUtc >= TrackedEffectLifetime)
+                knownVfx.Remove(pointer);
         }
     }
 
@@ -427,7 +493,7 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
             IsStatic: raw.IsStatic,
             HasRun: raw.HasRun,
             HigherLowerRelevant: relevant,
-            SourceParams: raw.SourceParams,
+            SourceParams: raw.FormatSourceParams(),
             CardSource: probe?.CardSource ?? string.Empty,
             Slot: probe?.Slot ?? string.Empty,
             TextureIndex: probe?.TextureIndex,
@@ -468,7 +534,7 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
 
     private ObjectInfo? ResolveObject(ulong objectId)
     {
-        if (objectId == 0)
+        if (objectId is 0 or ulong.MaxValue)
             return null;
 
         var localPosition = objectTable.LocalPlayer?.Position;
@@ -509,6 +575,20 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
         }
 
         return null;
+    }
+
+    private ulong ResolveActorId(ulong snapshotId, nint address)
+    {
+        if (snapshotId is not (0 or ulong.MaxValue) || address == nint.Zero)
+            return snapshotId;
+
+        foreach (var obj in objectTable)
+        {
+            if (obj?.Address == address)
+                return obj.GameObjectId;
+        }
+
+        return snapshotId;
     }
 
     private float? GetDistance(Vector3 position)
@@ -763,8 +843,7 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
         public static CardFields Empty { get; } = new(string.Empty, string.Empty, null, null, string.Empty);
     }
 
-    private sealed record RawVfxEvent(
-        DateTime TimestampUtc,
+    private readonly record struct RawVfxEvent(
         VfxEventKind Kind,
         nint Pointer,
         string Path,
@@ -775,45 +854,47 @@ public sealed unsafe class HigherLowerVfxTraceService : IDisposable
         VfxRotation Rotation,
         bool IsStatic,
         bool HasRun,
-        string SourceParams)
+        nint CasterAddress = default,
+        nint TargetAddress = default,
+        float FloatArgument = 0,
+        byte ActorA5 = 0,
+        ushort ActorA6 = 0,
+        byte ActorA7 = 0,
+        uint StaticRunFlags = 0,
+        string? StaticSystemSource = null)
     {
-        public static RawVfxEvent Create(
-            VfxEventKind kind,
-            nint pointer,
-            string path,
-            ulong casterId,
-            ulong targetId,
-            Vector3 position,
-            Vector3 scale,
-            VfxRotation rotation,
-            bool isStatic,
-            bool hasRun,
-            string sourceParams)
-            => new(
-                DateTime.UtcNow,
-                kind,
-                pointer,
-                path ?? string.Empty,
-                casterId,
-                targetId,
-                position,
-                scale,
-                rotation,
-                isStatic,
-                hasRun,
-                sourceParams);
+        public DateTime TimestampUtc { get; } = DateTime.UtcNow;
+
+        public string FormatSourceParams()
+        {
+            return Kind switch
+            {
+                VfxEventKind.ActorCreate => string.Create(CultureInfo.InvariantCulture,
+                    $"casterAddress=0x{CasterAddress:X} targetAddress=0x{TargetAddress:X} a4={FloatArgument:0.###} a5={ActorA5} a6={ActorA6} a7={ActorA7} actorCaster=0x{CasterId:X} actorTarget=0x{TargetId:X}"),
+                VfxEventKind.ActorDtor => $"actorCaster=0x{CasterId:X} actorTarget=0x{TargetId:X}",
+                VfxEventKind.StaticCreate => $"systemSource='{Escape(StaticSystemSource ?? string.Empty)}' staticCaster=0x{CasterId:X} staticTarget=0x{TargetId:X}",
+                VfxEventKind.StaticRun => string.Create(CultureInfo.InvariantCulture,
+                    $"a1={FloatArgument:0.###} a2=0x{StaticRunFlags:X8} staticCaster=0x{CasterId:X} staticTarget=0x{TargetId:X}"),
+                VfxEventKind.StaticDtor => $"staticCaster=0x{CasterId:X} staticTarget=0x{TargetId:X}",
+                _ => string.Empty,
+            };
+        }
     }
 
-    private sealed record KnownVfx(
+    private sealed record CaptureScope(uint TerritoryId);
+
+    private readonly record struct KnownVfx(
         string Path,
         ulong CasterId,
         ulong TargetId,
         bool IsStatic,
         Vector3 Position,
         Vector3 Scale,
-        VfxRotation Rotation);
+        VfxRotation Rotation,
+        bool HasRun,
+        DateTime LastSeenUtc);
 
-    private sealed record VfxStructSnapshot(
+    private readonly record struct VfxStructSnapshot(
         Vector3 Position,
         Vector3 Scale,
         VfxRotation Rotation,

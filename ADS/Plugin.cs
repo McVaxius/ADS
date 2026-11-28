@@ -23,7 +23,6 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Services;
 using Dalamud.Utility;
 using ECommons;
-using ECommons.GameHelpers;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using LuminaMap = Lumina.Excel.Sheets.Map;
 
@@ -233,10 +232,7 @@ public sealed class Plugin : IDalamudPlugin
         var configurationChanged = ApplyConfigurationMigrations(Configuration);
         if (configurationChanged)
             Configuration.Save();
-        ECommonsMain.Init(PluginInterface, this, [ECommons.Module.VfxTracking]);
-        VfxManager.EnableStaticVfxCreationTracking = true;
-        VfxManager.Logging = false;
-        VfxManager.LoggingFilter = string.Empty;
+        ECommonsMain.Init(PluginInterface, this);
 
         var configDirectory = PluginInterface.GetPluginConfigDirectory();
         TreasureDungeonData.Configure(configDirectory, Log);
@@ -465,6 +461,7 @@ public sealed class Plugin : IDalamudPlugin
         WindowSystem.AddWindow(gearSalePreviewWindow);
         WindowSystem.AddWindow(shopListsWindow);
         WindowSystem.AddWindow(wizardWindow);
+        UpdateVfxCaptureForTerritory(ClientState.TerritoryType);
 
         if (WizardCatalog.ShouldAutoOpen(loadedExistingConfiguration, Configuration))
         {
@@ -860,10 +857,24 @@ public sealed class Plugin : IDalamudPlugin
         => serverEventExplorerWindow.IsOpen = true;
 
     public void ToggleVfxExplorerUi()
-        => vfxExplorerWindow.IsOpen = !vfxExplorerWindow.IsOpen;
+    {
+        vfxExplorerWindow.IsOpen = !vfxExplorerWindow.IsOpen;
+        UpdateVfxCaptureForTerritory(ClientState.TerritoryType);
+    }
 
     public void OpenVfxExplorerUi()
-        => vfxExplorerWindow.IsOpen = true;
+    {
+        vfxExplorerWindow.IsOpen = true;
+        UpdateVfxCaptureForTerritory(ClientState.TerritoryType);
+    }
+
+    private void UpdateVfxCaptureForTerritory(uint territoryType)
+        => HigherLowerVfxTraceService.SetCaptureScope(territoryType, ClientState.IsLoggedIn
+            && (vfxExplorerWindow.IsOpen || IsTreasureDutyTerritory(territoryType)));
+
+    private bool IsTreasureDutyTerritory(uint territoryType)
+        => TreasureDungeonData.IsSupportedDutyTerritory(territoryType)
+           || DutyCatalogService.ResolveCurrentDuty(0, territoryType)?.Category == DutyCategory.TreasureDungeon;
 
     public void ToggleReflectionUi()
         => reflectionWindow.IsOpen = !reflectionWindow.IsOpen;
@@ -2892,6 +2903,11 @@ public sealed class Plugin : IDalamudPlugin
             else
                 sectionStartedAt = 0;
             DutyContextService.Update(Configuration.PluginEnabled);
+            var vfxContext = DutyContextService.Current;
+            // Collect duty VFX from entry, before the Higher/Lower prompt or runtime probe is active.
+            HigherLowerVfxTraceService.SetCaptureScope(vfxContext.TerritoryTypeId, vfxContext.IsLoggedIn
+                && (vfxExplorerWindow.IsOpen || vfxContext.CurrentDuty?.Category == DutyCategory.TreasureDungeon
+                    || TreasureDungeonData.IsSupportedDutyTerritory(vfxContext.TerritoryTypeId)));
             BmrReflectionService.SetDutyPolicy(DutyContextService.Current, ExecutionService.CurrentMode,
                 DutyBmrPolicyService.DisablesBmr(DutyContextService.Current.CurrentDuty));
             BmrReflectionService.UpdateDutyPolicyCleanup();
@@ -3139,7 +3155,7 @@ public sealed class Plugin : IDalamudPlugin
                 RecordFrameworkSection(sectionStartedAt, "td-exit-monitor", ref slowestSection, ref slowestMs);
             if (frameworkHitchProfilerEnabled)
                 sectionStartedAt = Stopwatch.GetTimestamp();
-            HigherLowerVfxTraceService.Update(DutyContextService.Current, allowHigherLowerHeavyWork);
+            HigherLowerVfxTraceService.Update(DutyContextService.Current, allowHigherLowerHeavyWork, vfxExplorerWindow.IsOpen);
             if (frameworkHitchProfilerEnabled)
                 RecordFrameworkSection(sectionStartedAt, "higher-lower-vfx", ref slowestSection, ref slowestMs);
             if (frameworkHitchProfilerEnabled)
@@ -3544,6 +3560,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnLogout(int type, int code)
     {
+        HigherLowerVfxTraceService.SetCaptureScope(0, enabled: false);
         ExecutionService.CancelDebugReturn();
         ExecutionService.CancelInteractionPause();
         pendingRemoteJsonOwnedDutyRestart?.Cancel();
@@ -3555,13 +3572,14 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnTerritoryChanged(uint territoryType)
     {
+        var isTreasureDutyTerritory = IsTreasureDutyTerritory(territoryType);
+        HigherLowerVfxTraceService.SetCaptureScope(territoryType,
+            ClientState.IsLoggedIn && (vfxExplorerWindow.IsOpen || isTreasureDutyTerritory));
         ExecutionService.ObserveDebugReturnTerritory(territoryType);
         pendingRemoteJsonOwnedDutyRestart?.ObserveTerritory(territoryType);
         if (territoryType is 1359 or 1360)
             ToastGui.ShowNormal(Ui.T("ADS is fully disabled in this area."));
-        if (Configuration.PluginEnabled
-            && (DutyCatalogService.ResolveCurrentDuty(0, territoryType)?.Category == DutyCategory.TreasureDungeon
-                || TreasureDungeonData.IsSupportedDutyTerritory(territoryType)))
+        if (Configuration.PluginEnabled && isTreasureDutyTerritory)
             ToastGui.ShowNormal(Ui.T("ADS: Use the default Strafe Left/Right keybinds in treasure dungeons to avoid getting stuck. This is a stopgap until better navigation is available."));
     }
 

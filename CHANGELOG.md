@@ -1,3 +1,7 @@
+2026-11-28 - 2.0.0.36 - On-demand VFX tracking
+
+- **Reduced idle VFX memory use.** ADS tracks visual effects during treasure duties and while the VFX Explorer is open.
+
 2026-11-28 - 2.0.0.35 - On-demand interface resources
 
 - **Reduced interface memory use while windows are closed.** ADS loads fonts and backdrop resources when needed and releases them when the last window closes.
