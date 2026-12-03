@@ -18,6 +18,14 @@ public sealed class LootAutomationService
     private static readonly TimeSpan SameLootRetryDelay = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan SignatureRetryCooldown = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan LootDiagnosticCooldown = TimeSpan.FromSeconds(10);
+    private static readonly InventoryType[] UniqueLootContainers =
+    [
+        .. GearCleanupPolicy.Bags,
+        InventoryType.EquippedItems,
+        .. GearCleanupPolicy.Armoury,
+        InventoryType.ArmorySoulCrystal,
+        InventoryType.ArmoryWaist,
+    ];
 
     private readonly IDataManager dataManager;
     private readonly ICommandManager commandManager;
@@ -352,7 +360,8 @@ public sealed class LootAutomationService
         var rollStateCap = GetRollStateCap(lootItem);
         var lootModeCap = GetLootModeCap(lootItem);
         var hardCap = ResultMerge(rollStateCap, lootModeCap);
-        var uniqueOwnedCap = item.IsUnique && (GetInventoryCount(itemId) > 0 || IsItemActionUnlocked(itemId));
+        var uniqueOwnedCap = item.IsUnique
+            && (GetInventoryCount(itemId) > 0 || HasLiveUniqueItem(itemId) || IsItemActionUnlocked(itemId));
         if (uniqueOwnedCap)
             hardCap = RollResult.Passed;
 
@@ -636,6 +645,43 @@ public sealed class LootAutomationService
         }
     }
 
+    private static unsafe bool HasLiveUniqueItem(uint itemId)
+    {
+        try
+        {
+            var inventory = InventoryManager.Instance();
+            if (inventory == null)
+                return false;
+
+            foreach (var type in UniqueLootContainers)
+            {
+                if (ContainsUniqueLootItem(inventory->GetInventoryContainer(type), itemId))
+                    return true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    internal static unsafe bool ContainsUniqueLootItem(InventoryContainer* container, uint itemId)
+    {
+        if (container == null || !container->IsLoaded || container->Items == null)
+            return false;
+
+        for (var index = 0; index < container->Size; index++)
+        {
+            ref readonly var slot = ref container->Items[index];
+            if (!slot.IsSymbolic && slot.Quantity > 0 && slot.ItemId == itemId)
+                return true;
+        }
+
+        return false;
+    }
+
     private static unsafe int? ReadOwnershipCount(uint itemId, ulong contentId)
     {
         try
@@ -644,8 +690,7 @@ public sealed class LootAutomationService
             if (inventory == null)
                 return null;
 
-            // Include equipped and Armoury copies of either quality. Keep the
-            // unique-item live cap's carried-inventory check separate above.
+            // Include equipped and Armoury copies of either quality for the broader ownership check.
             var count = inventory->GetInventoryItemCount(itemId, false, true, true)
                 + inventory->GetInventoryItemCount(itemId, true, true, true);
             var order = ItemOrderModule.Instance();

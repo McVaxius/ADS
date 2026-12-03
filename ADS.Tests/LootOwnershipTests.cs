@@ -1,6 +1,7 @@
 using System.Text.Json;
 using ADS.Services;
 using AethertekUI.Dalamud;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using Xunit;
 
@@ -8,6 +9,23 @@ namespace ADS.Tests;
 
 public sealed class LootOwnershipTests
 {
+    [Fact]
+    public unsafe void UniqueLootRequiresAnActualCopyInALoadedInventoryContainer()
+    {
+        const uint itemId = 100;
+        InventoryItem* slots = stackalloc InventoryItem[3];
+        slots[0] = new() { ItemId = itemId, Quantity = 0 };
+        slots[1] = new() { ItemId = itemId + 1, Quantity = 1 };
+        slots[2] = new() { ItemId = itemId, Quantity = 1, IsSymbolic = true };
+        var container = new InventoryContainer { Items = slots, Size = 3, IsLoaded = true };
+
+        Assert.False(LootAutomationService.ContainsUniqueLootItem(&container, itemId));
+        slots[2].IsSymbolic = false;
+        Assert.True(LootAutomationService.ContainsUniqueLootItem(&container, itemId));
+        container.IsLoaded = false;
+        Assert.False(LootAutomationService.ContainsUniqueLootItem(&container, itemId));
+    }
+
     [Theory]
     [InlineData(RollState.Rolled)]
     [InlineData(RollState.Unavailable)]
