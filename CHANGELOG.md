@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+2026-12-03 - 2.0.0.39 - Arms coffer rolls
+
+- **Fixed duplicate items in arms coffers.** ADS passes when a fixed arms coffer contains a unique weapon or shield you already have.
+
 2026-12-03 - 2.0.0.38 - Unique loot rolls
 
 - **Fixed loot rolls for unique items.** ADS passes when you already have the item in your inventory, equipped gear, or Armoury Chest.

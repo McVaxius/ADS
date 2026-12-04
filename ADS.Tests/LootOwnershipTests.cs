@@ -19,11 +19,27 @@ public sealed class LootOwnershipTests
         slots[2] = new() { ItemId = itemId, Quantity = 1, IsSymbolic = true };
         var container = new InventoryContainer { Items = slots, Size = 3, IsLoaded = true };
 
-        Assert.False(LootAutomationService.ContainsUniqueLootItem(&container, itemId));
+        Assert.Equal(0u, LootAutomationService.FindLiveItemInContainer(&container, id => id == itemId));
         slots[2].IsSymbolic = false;
-        Assert.True(LootAutomationService.ContainsUniqueLootItem(&container, itemId));
+        Assert.Equal(itemId, LootAutomationService.FindLiveItemInContainer(&container, id => id == itemId));
         container.IsLoaded = false;
-        Assert.False(LootAutomationService.ContainsUniqueLootItem(&container, itemId));
+        Assert.Equal(0u, LootAutomationService.FindLiveItemInContainer(&container, id => id == itemId));
+    }
+
+    [Theory]
+    [InlineData("A set of arms containing a plundered falchion and warded round shield.\n\nRequired level: 15. IL: 17.",
+        "plundered falchion", "warded round shield", 17u)]
+    [InlineData("A set of arms containing an ice brand and the ice shield.\nRequired level: 50. IL: 110.",
+        "ice brand", "ice shield", 110u)]
+    [InlineData("A coffer containing a weapon for your current job.\nRequired level: 80. IL: 465.", null, null, 0u)]
+    [InlineData("A set of arms containing either a sword or a shield.\nRequired level: 50. IL: 110.", null, null, 0u)]
+    [InlineData("A set of arms containing a plundered falchion and warded round shield.", null, null, 0u)]
+    public void ReadsOnlyExplicitArmCofferPairs(string description, string? weapon, string? shield, uint itemLevel)
+    {
+        var contents = LootAutomationService.ReadArmCofferContents(description);
+        Assert.Equal(weapon, contents?.Weapon);
+        Assert.Equal(shield, contents?.Shield);
+        Assert.Equal(itemLevel, contents?.ItemLevel ?? 0u);
     }
 
     [Theory]

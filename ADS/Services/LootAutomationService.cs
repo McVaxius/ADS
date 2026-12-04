@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using ADS.Models;
+using Dalamud.Game;
 using Dalamud.Game.Command;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
@@ -14,6 +15,7 @@ namespace ADS.Services;
 public sealed class LootAutomationService
 {
     private const string RollSignature = "41 83 F8 ?? 0F 83 ?? ?? ?? ?? 48 89 5C 24 08";
+    private const uint FixedContentsCofferAction = 29153;
     private static readonly TimeSpan RestoreCooldown = TimeSpan.FromMilliseconds(250);
     private static readonly TimeSpan SameLootRetryDelay = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan SignatureRetryCooldown = TimeSpan.FromSeconds(30);
@@ -362,7 +364,9 @@ public sealed class LootAutomationService
         var hardCap = ResultMerge(rollStateCap, lootModeCap);
         var uniqueOwnedCap = item.IsUnique
             && (GetInventoryCount(itemId) > 0 || HasLiveUniqueItem(itemId) || IsItemActionUnlocked(itemId));
-        if (uniqueOwnedCap)
+        var ownedCofferContent = !uniqueOwnedCap && hardCap != RollResult.Passed && item.IsUnique
+            ? FindOwnedArmCofferContent(item) : 0u;
+        if (uniqueOwnedCap || ownedCofferContent != 0)
             hardCap = RollResult.Passed;
 
         var final = ResultMerge(desired, hardCap);
@@ -377,6 +381,7 @@ public sealed class LootAutomationService
             $"rollStateCap={FormatRollResult(rollStateCap)}, " +
             $"lootModeCap={FormatRollResult(lootModeCap)}, " +
             $"uniqueOwnedCap={uniqueOwnedCap}, " +
+            $"ownedCofferContent={ownedCofferContent}, " +
             $"liveCap={FormatRollResult(hardCap)}, " +
             $"final={FormatRollResult(final)}";
         return new RollDecision(final, reason);
@@ -645,41 +650,104 @@ public sealed class LootAutomationService
         }
     }
 
-    private static unsafe bool HasLiveUniqueItem(uint itemId)
+    private uint FindOwnedArmCofferContent(Item item)
+    {
+        if (GetItemActionId(item) != FixedContentsCofferAction)
+            return 0;
+
+        // The description lists both rewards and their item level. The coffer itself is item level 1.
+        var items = dataManager.GetExcelSheet<Item>(ClientLanguage.English);
+        if (!items.TryGetRow(item.RowId, out var coffer)
+            || ReadArmCofferContents(coffer.Description.ExtractText()) is not { } contents)
+            return 0;
+
+        return FindLiveItem(itemId =>
+        {
+            if (!items.TryGetRow(itemId, out var held) || !held.IsUnique || held.LevelItem.RowId != contents.ItemLevel
+                || held.EquipSlotCategory.ValueNullable is not { } slot)
+                return false;
+
+            return (slot.MainHand == 1 && string.Equals(held.Name.ExtractText(), contents.Weapon, StringComparison.OrdinalIgnoreCase))
+                || (slot.OffHand == 1 && string.Equals(held.Name.ExtractText(), contents.Shield, StringComparison.OrdinalIgnoreCase));
+        });
+    }
+
+    internal static (string Weapon, string Shield, uint ItemLevel)? ReadArmCofferContents(string description)
+    {
+        const string prefix = "A set of arms containing ";
+        const string levelMarker = "IL: ";
+        var levelStart = description.LastIndexOf(levelMarker, StringComparison.Ordinal);
+        if (levelStart < 0 || !uint.TryParse(description.AsSpan(levelStart + levelMarker.Length).Trim().TrimEnd('.'),
+                NumberStyles.None, CultureInfo.InvariantCulture, out var itemLevel) || itemLevel == 0)
+            return null;
+
+        var sentence = description.AsSpan();
+        var lineBreak = sentence.IndexOfAny('\r', '\n');
+        if (lineBreak >= 0)
+            sentence = sentence[..lineBreak];
+        if (!sentence.StartsWith(prefix, StringComparison.Ordinal) || sentence[^1] != '.')
+            return null;
+
+        var names = sentence[prefix.Length..^1];
+        const string separator = " and ";
+        var split = names.IndexOf(separator, StringComparison.Ordinal);
+        if (split < 0 || names[(split + separator.Length)..].Contains(separator, StringComparison.Ordinal))
+            return null;
+
+        var weapon = WithoutArticle(names[..split].Trim());
+        var shield = WithoutArticle(names[(split + separator.Length)..].Trim());
+        return weapon.IsEmpty || shield.IsEmpty ? null : (weapon.ToString(), shield.ToString(), itemLevel);
+
+        static ReadOnlySpan<char> WithoutArticle(ReadOnlySpan<char> name)
+        {
+            if (name.StartsWith("a ", StringComparison.OrdinalIgnoreCase))
+                return name[2..];
+            if (name.StartsWith("an ", StringComparison.OrdinalIgnoreCase))
+                return name[3..];
+            if (name.StartsWith("the ", StringComparison.OrdinalIgnoreCase))
+                return name[4..];
+            return name;
+        }
+    }
+
+    private static bool HasLiveUniqueItem(uint itemId) => FindLiveItem(heldItemId => heldItemId == itemId) != 0;
+
+    private static unsafe uint FindLiveItem(Func<uint, bool> matches)
     {
         try
         {
             var inventory = InventoryManager.Instance();
             if (inventory == null)
-                return false;
+                return 0;
 
             foreach (var type in UniqueLootContainers)
             {
-                if (ContainsUniqueLootItem(inventory->GetInventoryContainer(type), itemId))
-                    return true;
+                var itemId = FindLiveItemInContainer(inventory->GetInventoryContainer(type), matches);
+                if (itemId != 0)
+                    return itemId;
             }
         }
         catch
         {
-            return false;
+            return 0;
         }
 
-        return false;
+        return 0;
     }
 
-    internal static unsafe bool ContainsUniqueLootItem(InventoryContainer* container, uint itemId)
+    internal static unsafe uint FindLiveItemInContainer(InventoryContainer* container, Func<uint, bool> matches)
     {
         if (container == null || !container->IsLoaded || container->Items == null)
-            return false;
+            return 0;
 
         for (var index = 0; index < container->Size; index++)
         {
             ref readonly var slot = ref container->Items[index];
-            if (!slot.IsSymbolic && slot.Quantity > 0 && slot.ItemId == itemId)
-                return true;
+            if (!slot.IsSymbolic && slot.ItemId != 0 && slot.Quantity > 0 && matches(slot.ItemId))
+                return slot.ItemId;
         }
 
-        return false;
+        return 0;
     }
 
     private static unsafe int? ReadOwnershipCount(uint itemId, ulong contentId)
