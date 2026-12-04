@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-04 - DTR commands (2.0.0.40)
+
+- **Added DTR commands.** Use `/ads dtron` or `/ads dtroff` to show or hide this plugin's server info bar entry.
+
 2026-12-03 - 2.0.0.39 - Arms coffer rolls
 
 - **Fixed duplicate items in arms coffers.** ADS passes when a fixed arms coffer contains a unique weapon or shield you already have.
