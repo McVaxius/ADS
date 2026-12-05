@@ -315,6 +315,7 @@ public sealed partial class ExecutionService
     private bool explicitLeaveRequested;
     private bool releaseAfterCompletionSweep;
     private (uint Territory, uint Content)? activeCompletionTreasureSweepDuty;
+    private bool leaveReturnPromptOpened;
     private bool leaveRespawnAccepted;
     private (uint Territory, uint Content)? completedDuty;
     public (uint Territory, uint Content)? CompletionTreasureSweepWithoutExitDuty { get; private set; }
@@ -5489,9 +5490,11 @@ public sealed partial class ExecutionService
 
     private bool TryHandleLeaveRespawn(DutyContextSnapshot context)
         => TryHandleLeaveRespawn(context, objectTable.LocalPlayer?.IsDead,
-            () => GameInteractionHelper.TryAcceptReturnToEntrance(log));
+            () => GameInteractionHelper.TryAcceptReturnToEntrance(log),
+            () => GameInteractionHelper.TryOpenReturnToEntrance(log));
 
-    internal bool TryHandleLeaveRespawn(DutyContextSnapshot context, bool? isDead, Func<bool> tryAcceptReturn)
+    internal bool TryHandleLeaveRespawn(DutyContextSnapshot context, bool? isDead,
+        Func<bool> tryAcceptReturn, Func<bool>? tryOpenReturn = null)
     {
         ObserveDutyCompletion(context);
         if (!IsLeaveRequested || !context.IsLoggedIn || completedDuty is null)
@@ -5509,10 +5512,18 @@ public sealed partial class ExecutionService
             SetPhase(ExecutionPhase.LeavingDuty, "Raid mode waits for manual recovery before leaving duty.");
             return true;
         }
-        if (isDead == true && !leaveRespawnAccepted && tryAcceptReturn())
+        if (isDead == true && !leaveRespawnAccepted)
         {
-            leaveRespawnAccepted = true;
-            log?.Information("[ADS] Confirmed return to entrance for an explicit leave after duty completion.");
+            if (tryAcceptReturn())
+            {
+                leaveRespawnAccepted = true;
+                log?.Information("[ADS] Confirmed return to entrance for an explicit leave after duty completion.");
+            }
+            else if (!context.InCombat && !context.IsCutscene && !leaveReturnPromptOpened && tryOpenReturn?.Invoke() == true)
+            {
+                leaveReturnPromptOpened = true;
+                log?.Information("[ADS] Opened Return to entrance for an explicit leave after duty completion.");
+            }
         }
 
         SetPhase(ExecutionPhase.LeavingDuty, leaveRespawnAccepted
@@ -5719,6 +5730,7 @@ public sealed partial class ExecutionService
         explicitLeaveRequested = false;
         releaseAfterCompletionSweep = false;
         activeCompletionTreasureSweepDuty = null;
+        leaveReturnPromptOpened = false;
         leaveRespawnAccepted = false;
         nextLeaveUiAttemptUtc = DateTime.MinValue;
         leaveLootDistributionWaitUntilUtc = DateTime.MinValue;

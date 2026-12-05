@@ -9,8 +9,10 @@ using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.Object;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.System.String;
 using FFXIVClientStructs.FFXIV.Client.UI;
+using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 using Lumina.Text.ReadOnly;
@@ -127,6 +129,31 @@ public static class GameInteractionHelper
 
     internal static bool TryAcceptReturnToEntrance(IPluginLog? log)
         => IsReturnToEntrancePromptVisible() && ClickYesIfVisible(log);
+
+    internal static unsafe bool TryOpenReturnToEntrance(IPluginLog? log)
+    {
+        try
+        {
+            var state = UIState.Instance();
+            nint addonAddress = Plugin.GameGui.GetAddonByName("SelectYesno", 1);
+            var confirmation = (AddonSelectYesno*)addonAddress;
+            if (state == null || state->Revive.State != ReviveState.Revivable ||
+                (confirmation != null && confirmation->AtkUnitBase.IsVisible))
+                return false;
+
+            var agent = AgentRevive.Instance();
+            if (agent == null || agent->IsAddonShown())
+                return false;
+
+            agent->ShowAddon();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            log?.Warning(ex, "[ADS] Failed to open the completed-duty Return dialog.");
+            return false;
+        }
+    }
 
     internal static bool IsReturnToEntrancePromptVisible()
         => TryGetSelectYesNoPromptText(Plugin.GameGui, out var prompt, preserveVisibleSpacing: true)

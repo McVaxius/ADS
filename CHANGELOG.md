@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-05 - Duty exit after a clear (2.0.0.41)
+
+- **Fixed duty exit after dying at the clear.** `/ads leave` can open the Return dialog, wait for respawn, then continue the exit.
+
 ## 2026-12-04 - DTR commands (2.0.0.40)
 
 - **Added DTR commands.** Use `/ads dtron` or `/ads dtroff` to show or hide this plugin's server info bar entry.

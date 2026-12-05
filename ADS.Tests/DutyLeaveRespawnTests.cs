@@ -18,6 +18,48 @@ namespace ADS.Tests;
 public sealed class DutyLeaveRespawnTests
 {
     [Fact]
+    public void ExplicitCompletedDutyLeaveOpensReturnOnceAndAcceptsTheTamTaraPrompt()
+    {
+        using var tempDirectory = new TempDirectory();
+        var execution = CreateExecution(tempDirectory.Path, out _);
+        var context = Context(territory: 1037, content: 2);
+        var opens = 0;
+        var confirmationVisible = true;
+        const string macro = "Return to the starting point for<br><string(gstr56)>? <br><br>※You may be unable to re-enter ongoing battles.";
+        var evaluator = new ReturnEvaluator(ClientLanguage.English, macro) { Destination = "the Tam-Tara Deepcroft" };
+        const string prompt = "Return to the starting point for\rthe Tam-Tara Deepcroft? \r\r※You may be unable to re-enter ongoing \r\nbattles.";
+        Assert.True(GameInteractionHelper.IsReturnToEntrancePrompt(prompt, ClientLanguage.English,
+            row => row == 119 ? macro : null, evaluator));
+        var visiblePrompt = "Accept Raise?";
+        bool Accept() => confirmationVisible && GameInteractionHelper.IsReturnToEntrancePrompt(visiblePrompt,
+            ClientLanguage.English, row => row == 119 ? macro : null, evaluator);
+        bool Open()
+        {
+            if (confirmationVisible)
+                return false;
+            opens++;
+            return true;
+        }
+
+        Assert.True(execution.LeaveDuty(context, considerTreasureCoffers: false));
+        Assert.False(execution.TryHandleLeaveRespawn(context, true, Accept, Open));
+        execution.MarkDutyCompleted(context, 1037, 2);
+        Assert.True(execution.TryHandleLeaveRespawn(context, true, Accept, Open));
+        Assert.Equal(0, opens);
+
+        confirmationVisible = false;
+        Assert.True(execution.TryHandleLeaveRespawn(context, true, Accept, Open));
+        Assert.True(execution.TryHandleLeaveRespawn(context, true, Accept, Open));
+        Assert.Equal(1, opens);
+
+        confirmationVisible = true;
+        visiblePrompt = prompt;
+        Assert.True(execution.TryHandleLeaveRespawn(context, true, Accept, Open));
+        Assert.Contains("waiting for respawn", execution.LastStatus);
+        Assert.False(execution.TryHandleLeaveRespawn(context, false, Accept, Open));
+    }
+
+    [Fact]
     public void FreshNativeDutyStartClearsUsedMarkersEvenWithoutAnInterveningObservationUpdate()
     {
         using var fixture = new HyperFixatedTargetExecutionTests.Fixture(Vector3.Zero, includeObservationMemory: true);
