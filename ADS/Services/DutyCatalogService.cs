@@ -461,23 +461,23 @@ public sealed class DutyCatalogService
         if (contentTypeRowId == 30)
             return DutyCategory.FourMan;
 
-        if (TreasureDungeonData.IsSupportedDutyTerritory(territoryTypeId))
+        if (contentTypeRowId == 9 || TreasureDungeonData.IsSupportedDutyTerritory(territoryTypeId))
             return DutyCategory.TreasureDungeon;
 
         var normalizedType = NormalizeName(contentTypeName).ToLowerInvariant();
-        if (normalizedType.Contains("guild hest", StringComparison.Ordinal)
+        if (contentTypeRowId == 3 || normalizedType.Contains("guild hest", StringComparison.Ordinal)
             || normalizedType.Contains("guildhest", StringComparison.Ordinal))
         {
             return DutyCategory.GuildHest;
         }
 
-        if (normalizedType.Contains("deep dungeon", StringComparison.Ordinal))
+        if (contentTypeRowId == 21 || normalizedType.Contains("deep dungeon", StringComparison.Ordinal))
             return DutyCategory.DeepDungeon;
 
         if (normalizedType.Contains("treasure", StringComparison.Ordinal))
             return DutyCategory.TreasureDungeon;
 
-        if (normalizedType.Contains("alliance", StringComparison.Ordinal) || partySize >= 24)
+        if (contentTypeRowId == 37 || normalizedType.Contains("alliance", StringComparison.Ordinal) || partySize >= 24)
             return DutyCategory.AllianceRaid;
 
         if (partySize <= 1)
@@ -489,18 +489,13 @@ public sealed class DutyCatalogService
         if (partySize == 8)
             return DutyCategory.EightMan;
 
-        return contentTypeRowId switch
+        return contentMemberTypeRowId switch
         {
-            5 => DutyCategory.GuildHest,
-            21 => DutyCategory.DeepDungeon,
-            _ => contentMemberTypeRowId switch
-            {
-                3 => DutyCategory.Solo,
-                4 => DutyCategory.FourMan,
-                5 => DutyCategory.EightMan,
-                6 => DutyCategory.AllianceRaid,
-                _ => DutyCategory.Other,
-            },
+            3 => DutyCategory.Solo,
+            4 => DutyCategory.FourMan,
+            5 => DutyCategory.EightMan,
+            6 => DutyCategory.AllianceRaid,
+            _ => DutyCategory.Other,
         };
     }
 

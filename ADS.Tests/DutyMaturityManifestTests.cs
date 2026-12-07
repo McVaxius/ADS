@@ -17,6 +17,15 @@ public sealed class DutyMaturityManifestTests
         Assert.Equal(sheetPartySize, DutyCatalogService.ResolvePartySize(2, sheetPartySize));
     }
 
+    [Theory]
+    [InlineData(3u, "行会令", 4, DutyCategory.GuildHest)]
+    [InlineData(9u, "寻宝", 8, DutyCategory.TreasureDungeon)]
+    [InlineData(21u, "深层迷宫", 4, DutyCategory.DeepDungeon)]
+    [InlineData(37u, "诛灭战", 0, DutyCategory.AllianceRaid)]
+    [InlineData(5u, "大型任务", 2, DutyCategory.Other)]
+    public void DutyCategoriesUseSheetIdsWhenLabelsAreChinese(uint type, string label, int partySize, DutyCategory expected)
+        => Assert.Equal(expected, DutyCatalogService.ClassifyDutyCategory(0, type, 0, partySize, label));
+
     [Fact]
     public void ChangedDropdownsAndNoteRoundTripThroughManifest()
     {

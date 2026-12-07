@@ -31,6 +31,10 @@ public sealed class LootOwnershipTests
         "plundered falchion", "warded round shield", 17u)]
     [InlineData("A set of arms containing an ice brand and the ice shield.\nRequired level: 50. IL: 110.",
         "ice brand", "ice shield", 110u)]
+    [InlineData("掠夺弯刃刀和监护圆盾的套装。\n使用后可获得单手剑及盾一对。\n可装备等级：15（装备品级：17）",
+        "掠夺弯刃刀", "监护圆盾", 17u)]
+    [InlineData("武器和盾和其他道具的套装。\n可装备等级：15（装备品级：17）", null, null, 0u)]
+    [InlineData("掠夺弯刃刀和监护圆盾的套装。\n可装备等级：15", null, null, 0u)]
     [InlineData("A coffer containing a weapon for your current job.\nRequired level: 80. IL: 465.", null, null, 0u)]
     [InlineData("A set of arms containing either a sword or a shield.\nRequired level: 50. IL: 110.", null, null, 0u)]
     [InlineData("A set of arms containing a plundered falchion and warded round shield.", null, null, 0u)]

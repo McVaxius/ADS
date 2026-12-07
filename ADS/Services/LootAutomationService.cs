@@ -655,7 +655,8 @@ public sealed class LootAutomationService
         if (GetItemActionId(item) != FixedContentsCofferAction)
             return 0;
 
-        // The description lists both rewards and their item level. The coffer itself is item level 1.
+        // Resolve the description and reward names from the same sheet. CN Dalamud
+        // supplies Chinese text if the client has no English pack.
         var items = dataManager.GetExcelSheet<Item>(ClientLanguage.English);
         if (!items.TryGetRow(item.RowId, out var coffer)
             || ReadArmCofferContents(coffer.Description.ExtractText()) is not { } contents)
@@ -675,27 +676,41 @@ public sealed class LootAutomationService
     internal static (string Weapon, string Shield, uint ItemLevel)? ReadArmCofferContents(string description)
     {
         const string prefix = "A set of arms containing ";
-        const string levelMarker = "IL: ";
-        var levelStart = description.LastIndexOf(levelMarker, StringComparison.Ordinal);
-        if (levelStart < 0 || !uint.TryParse(description.AsSpan(levelStart + levelMarker.Length).Trim().TrimEnd('.'),
-                NumberStyles.None, CultureInfo.InvariantCulture, out var itemLevel) || itemLevel == 0)
-            return null;
-
         var sentence = description.AsSpan();
         var lineBreak = sentence.IndexOfAny('\r', '\n');
         if (lineBreak >= 0)
             sentence = sentence[..lineBreak];
-        if (!sentence.StartsWith(prefix, StringComparison.Ordinal) || sentence[^1] != '.')
+
+        var english = sentence.StartsWith(prefix, StringComparison.Ordinal) && sentence.EndsWith(".", StringComparison.Ordinal);
+        const string chineseSuffix = "的套装。";
+        var chinese = sentence.EndsWith(chineseSuffix, StringComparison.Ordinal);
+        if (!english && !chinese)
             return null;
 
-        var names = sentence[prefix.Length..^1];
-        const string separator = " and ";
+        var levelMarker = english ? "IL: " : "（装备品级：";
+        var levelStart = description.LastIndexOf(levelMarker, StringComparison.Ordinal);
+        if (levelStart < 0)
+            return null;
+        var levelText = description.AsSpan(levelStart + levelMarker.Length).Trim();
+        if (chinese && !levelText.EndsWith("）", StringComparison.Ordinal))
+            return null;
+        if (!uint.TryParse(levelText.TrimEnd(english ? '.' : '）'), NumberStyles.None, CultureInfo.InvariantCulture, out var itemLevel)
+            || itemLevel == 0)
+            return null;
+
+        var names = english ? sentence[prefix.Length..^1] : sentence[..^chineseSuffix.Length];
+        var separator = english ? " and " : "和";
         var split = names.IndexOf(separator, StringComparison.Ordinal);
         if (split < 0 || names[(split + separator.Length)..].Contains(separator, StringComparison.Ordinal))
             return null;
 
-        var weapon = WithoutArticle(names[..split].Trim());
-        var shield = WithoutArticle(names[(split + separator.Length)..].Trim());
+        var weapon = names[..split].Trim();
+        var shield = names[(split + separator.Length)..].Trim();
+        if (english)
+        {
+            weapon = WithoutArticle(weapon);
+            shield = WithoutArticle(shield);
+        }
         return weapon.IsEmpty || shield.IsEmpty ? null : (weapon.ToString(), shield.ToString(), itemLevel);
 
         static ReadOnlySpan<char> WithoutArticle(ReadOnlySpan<char> name)

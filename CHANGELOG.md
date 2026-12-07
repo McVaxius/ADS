@@ -2,6 +2,11 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-07 - CN duty catalog and loot support (2.1.0.0)
+
+- **Fixed duty categories on the CN client.** Deep Dungeons, guildhests, treasure duties and Chaotic Alliance Raids appear in their proper categories.
+- **Fixed duplicate arms coffer rolls on the CN client.** ADS reads Chinese coffer descriptions when the English game sheets are unavailable.
+
 ## 2026-12-05 - Duty exit after a clear (2.0.0.41)
 
 - **Fixed duty exit after dying at the clear.** `/ads leave` can open the Return dialog, wait for respawn, then continue the exit.
