@@ -2,7 +2,7 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
-## 2026-12-08 - Optional startup rotation hold (2.1.0.1)
+## 2026-12-08 - 2.1.0.1 - Optional startup rotation hold
 
 - **Added an optional startup rotation hold.** In Object Rules → Preset management, enable **Hold automatic pulls until ADS takes over** for the selected preset. Requires FrenRider 4.1.0.38 or later.
 
