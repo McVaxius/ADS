@@ -383,6 +383,14 @@ public sealed class ObjectRuleEditorWindow : PositionedWindow, IDisposable
                 if (ActionButton("Open JSON", Ui.T("Open the active preset's object-rule shard folder.") + "\n\n"
                     + Ui.T("Preset: {0} -> {1}", selectedPresetName, plugin.ObjectPriorityRuleService.GetPresetPath(selectedPresetName))))
                     plugin.OpenPath(plugin.ObjectPriorityRuleService.GetPresetPath(selectedPresetName));
+                if (!plugin.ObjectPriorityRuleService.IsDefaultPreset(selectedPresetName))
+                {
+                    var hold = plugin.ObjectPriorityRuleService.HoldStartupRotation;
+                    if (WindowLayout.Checkbox("Hold automatic pulls until ADS takes over", ref hold))
+                        plugin.ObjectPriorityRuleService.SetHoldStartupRotation(hold);
+                    if (ImGui.IsItemHovered())
+                        MaterialText.SetTooltip(Ui.T("Pauses FrenRider's BossMod rotation, including automatic heals, during the initial ADS handoff. Applies to this preset on this client."));
+                }
             });
             DrawTab("Sharing", () =>
             {

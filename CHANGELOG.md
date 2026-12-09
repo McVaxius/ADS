@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-08 - Optional startup rotation hold (2.1.0.1)
+
+- **Added an optional startup rotation hold.** In Object Rules → Preset management, enable **Hold automatic pulls until ADS takes over** for the selected preset. Requires FrenRider 4.1.0.38 or later.
+
 ## 2026-12-07 - CN duty catalog and loot support (2.1.0.0)
 
 - **Fixed duty categories on the CN client.** Deep Dungeons, guildhests, treasure duties and Chaotic Alliance Raids appear in their proper categories.

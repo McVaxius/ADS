@@ -117,6 +117,23 @@ public sealed class ObjectPriorityRuleService
     public string ActivePresetName
         => activePresetName;
 
+    internal bool HoldStartupRotation
+        => !IsDefaultPreset(activePresetName)
+           && configuration?.ObjectRulePresetsHoldingStartupRotation?.Contains(activePresetName, StringComparer.OrdinalIgnoreCase) == true;
+
+    internal void SetHoldStartupRotation(bool enabled)
+    {
+        if (configuration is null || IsDefaultPreset(activePresetName) || enabled == HoldStartupRotation)
+            return;
+
+        var presets = configuration.ObjectRulePresetsHoldingStartupRotation ??= [];
+        if (enabled)
+            presets.Add(activePresetName);
+        else
+            presets.RemoveAll(name => string.Equals(name, activePresetName, StringComparison.OrdinalIgnoreCase));
+        saveConfiguration?.Invoke();
+    }
+
     public string LastLoadStatus { get; private set; } = "Rules not loaded yet.";
 
     public string LastSyncStatus { get; private set; }
@@ -333,6 +350,8 @@ public sealed class ObjectPriorityRuleService
 
         if (!shardStore.TryDeletePreset(presetName, out status))
             return false;
+        var removedOptIn = configuration?.ObjectRulePresetsHoldingStartupRotation?.RemoveAll(
+            name => string.Equals(name, presetName, StringComparison.OrdinalIgnoreCase)) > 0;
         if (string.Equals(activePresetName, presetName, StringComparison.OrdinalIgnoreCase))
         {
             activePresetName = DefaultPresetName;
@@ -343,6 +362,10 @@ public sealed class ObjectPriorityRuleService
                 return false;
             }
             showToast?.Invoke($"Object rules active preset: DEFAULT ({presetName} was deleted)");
+        }
+        else if (removedOptIn)
+        {
+            saveConfiguration?.Invoke();
         }
         return true;
     }

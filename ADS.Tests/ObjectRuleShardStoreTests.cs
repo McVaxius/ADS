@@ -16,6 +16,41 @@ public sealed class ObjectRuleShardStoreTests
     ];
 
     [Fact]
+    public void StartupRotationOptInFollowsTheActivePresetAndStaysOutOfRuleFiles()
+    {
+        using var directory = new TempDirectory();
+        WriteLegacyDefault(directory.Path, Rule(1037, "default"));
+        var config = new Configuration();
+        var service = CreateService(directory.Path, config);
+
+        service.SetHoldStartupRotation(true);
+        Assert.False(service.HoldStartupRotation);
+
+        Assert.True(service.SaveManifest("First", new ObjectPriorityRuleManifest { Rules = [Rule(1037, "first")] }));
+        Assert.True(service.SaveManifest("Second", new ObjectPriorityRuleManifest { Rules = [Rule(1037, "second")] }));
+        Assert.True(service.ActivatePreset("First"));
+        Assert.False(service.HoldStartupRotation);
+
+        var path = service.GetContextShardPath("First", "1037_rule_objects.json");
+        var originalRules = File.ReadAllText(path);
+        service.SetHoldStartupRotation(true);
+        Assert.True(service.HoldStartupRotation);
+        Assert.Equal(originalRules, File.ReadAllText(path));
+        Assert.True(service.ActivatePreset("Second"));
+        Assert.False(service.HoldStartupRotation);
+
+        var restoredConfig = Newtonsoft.Json.JsonConvert.DeserializeObject<Configuration>(
+            Newtonsoft.Json.JsonConvert.SerializeObject(config))!;
+        var restored = CreateService(directory.Path, restoredConfig);
+        Assert.False(restored.HoldStartupRotation);
+        Assert.True(restored.ActivatePreset("First"));
+        Assert.True(restored.HoldStartupRotation);
+        Assert.True(restored.TryDeletePreset("First", out var status), status);
+        Assert.Empty(restoredConfig.ObjectRulePresetsHoldingStartupRotation);
+        Assert.False(restored.HoldStartupRotation);
+    }
+
+    [Fact]
     public void MissingContextInheritsDefaultAndWholeContextOverrideReplacesIt()
     {
         using var directory = new TempDirectory();

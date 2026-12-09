@@ -2095,6 +2095,7 @@ public sealed class Plugin : IDalamudPlugin
             new
             {
                 pluginEnabled = Configuration.PluginEnabled,
+                holdStartupRotation = ObjectPriorityRuleService.HoldStartupRotation,
                 considerTreasureCoffers = ExecutionService.AreTreasureCoffersEnabled(DutyContextService.Current),
                 frameworkHitchProfilerEnabled = Configuration.FrameworkHitchProfilerEnabled,
                 lootMode = ExecutionService.GetEffectiveLootMode(DutyContextService.Current).ToString(),
