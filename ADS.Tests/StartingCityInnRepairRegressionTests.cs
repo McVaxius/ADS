@@ -1480,6 +1480,30 @@ public sealed class StartingCityInnRepairRegressionTests
     }
 
     [Fact]
+    public void ScheduledNpcRepairKeepsTheSameAttemptWhileAConfirmationIsOpen()
+    {
+        using var fixture = new NpcSaleFixture(repair: true) { BlockingUi = "confirmation" };
+        Assert.True(fixture.Service.StartNpcRepair(scheduled: true));
+        var startedAt = Get(fixture.Service, "startedAtUtc");
+
+        fixture.Service.Update();
+
+        Assert.True(fixture.Service.IsRunning);
+        Assert.Equal(startedAt, Get(fixture.Service, "startedAtUtc"));
+        Assert.Contains("Waiting for existing NPC windows", fixture.Service.StatusMessage);
+        Assert.Equal("confirmation", fixture.BlockingUi);
+        Assert.Equal(0, fixture.TargetChanges);
+
+        fixture.BlockingUi = null;
+        var mender = Invoke(fixture.Service, "FindTrackedRepairNpc");
+        Assert.NotNull(mender);
+        Invoke(fixture.Service, "TryInteractWithRepairNpc", mender);
+
+        Assert.Equal(1, fixture.TargetChanges);
+        Assert.Equal(startedAt, Get(fixture.Service, "startedAtUtc"));
+    }
+
+    [Fact]
     public void FailedRepairInteractionDoesNotOwnALaterNpcMenu()
     {
         using var fixture = new NpcSaleFixture(repair: true);

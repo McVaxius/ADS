@@ -296,6 +296,7 @@ public sealed unsafe class UtilityAutomationService
         && activeTask == UtilityTask.NpcRepair && activeNpcRepairMode == NpcRepairMode.NoTeleportNoInn;
     internal bool IsNpcSaleRunning => npcSaleStatus.Running;
     private NpcRepairMode activeNpcRepairMode = NpcRepairMode.InnFallback;
+    private bool scheduledNpcRepair;
     private DateTime startedAtUtc = DateTime.MinValue;
     private DateTime lastActionUtc = DateTime.MinValue;
     private DateTime lastMoveCommandUtc = DateTime.MinValue;
@@ -702,8 +703,8 @@ public sealed unsafe class UtilityAutomationService
         return true;
     }
 
-    public bool StartNpcRepair()
-        => StartNpcRepair(NpcRepairMode.InnFallback);
+    public bool StartNpcRepair(bool scheduled = false)
+        => StartNpcRepair(NpcRepairMode.InnFallback, scheduled: scheduled);
 
     public bool StartNpcRepairNoInn()
         => StartNpcRepair(NpcRepairMode.NoInn);
@@ -1233,7 +1234,7 @@ public sealed unsafe class UtilityAutomationService
     }
 
     private bool StartNpcRepair(NpcRepairMode mode, uint destinationAethernet = 0, uint requiredRoom = 0,
-        string? saleOperationId = null, GearCleanupSelection? gearSale = null)
+        string? saleOperationId = null, GearCleanupSelection? gearSale = null, bool scheduled = false)
     {
         if (IsRepairBlockedByMountedState(UtilityTask.NpcRepair))
             return false;
@@ -1249,6 +1250,7 @@ public sealed unsafe class UtilityAutomationService
             return false;
 
         activeNpcRepairMode = mode;
+        scheduledNpcRepair = scheduled;
         npcRepairDestinationAethernet = destinationAethernet;
         if (saleOperationId != null || gearSale != null)
         {
@@ -2065,11 +2067,15 @@ public sealed unsafe class UtilityAutomationService
         }
 
         var now = DateTime.UtcNow;
-        if (!npcSaleRequest && (shopRuntime.IsAnyShopVisible || shopRuntime.IsSelectionMenuVisible
-                || GameInteractionHelper.IsAddonVisible("Repair") || GameInteractionHelper.IsAddonVisible("SelectYesno"))
+        if (!npcSaleRequest && (scheduledNpcRepair ? HasUnownedNpcSaleUi()
+                : shopRuntime.IsAnyShopVisible || shopRuntime.IsSelectionMenuVisible
+                    || GameInteractionHelper.IsAddonVisible("Repair") || GameInteractionHelper.IsAddonVisible("SelectYesno"))
             && !OwnsNpcRepairInteraction())
         {
-            Fail("Unowned NPC UI appeared during repair; ADS did not interact with it.");
+            if (scheduledNpcRepair)
+                WaitForScheduledNpcRepairUi(now);
+            else
+                Fail("Unowned NPC UI appeared during repair; ADS did not interact with it.");
             return;
         }
 
@@ -3974,7 +3980,10 @@ public sealed unsafe class UtilityAutomationService
     {
         if (HasUnownedNpcSaleUi())
         {
-            Fail("NPC UI was already open before ADS could interact for repair; ADS left it untouched.");
+            if (scheduledNpcRepair && !OwnsNpcRepairInteraction())
+                WaitForScheduledNpcRepairUi(DateTime.UtcNow);
+            else
+                Fail("NPC UI was already open before ADS could interact for repair; ADS left it untouched.");
             return;
         }
 
@@ -3988,19 +3997,48 @@ public sealed unsafe class UtilityAutomationService
         }
     }
 
+    private void WaitForScheduledNpcRepairUi(DateTime now)
+    {
+        StatusMessage = "Waiting for existing NPC windows to close before repair.";
+        if (shopRuntime.HasUnexpectedConfirmation || now - lastInteractUtc < InteractRetryCooldown)
+            return;
+
+        if (IsNpcRepairWindowForTarget())
+        {
+            lastInteractUtc = now;
+            GameInteractionHelper.TryCloseAddon("Repair", log);
+            return;
+        }
+
+        if (!shopRuntime.IsSelectionMenuVisible)
+            return;
+        var selector = EventHandlerSelector.Instance();
+        var npc = selector == null ? null : selector->Target;
+        if (npc == null || !MatchesRepairTarget((ulong)npc->GetGameObjectId(), npc->BaseId))
+            return;
+
+        lastInteractUtc = now;
+        if (!GameInteractionHelper.TryCloseAddon("SelectString", log))
+            GameInteractionHelper.TryCloseAddon("SelectIconString", log);
+    }
+
     private bool OwnsNpcRepairInteraction()
         => npcRepairUiCharacter != 0 && clientState.IsLoggedIn
             && npcRepairUiCharacter == Plugin.PlayerState.ContentId
             && !condition[ConditionFlag.BetweenAreas] && !condition[ConditionFlag.BetweenAreas51];
 
     private bool OwnsNpcRepairNpc(ulong npcId, uint npcBaseId)
-        => OwnsNpcRepairInteraction() && targetNpcGameObjectId != 0
+        => OwnsNpcRepairInteraction() && MatchesRepairTarget(npcId, npcBaseId);
+
+    private bool MatchesRepairTarget(ulong npcId, uint npcBaseId)
+        => targetNpcGameObjectId != 0
             && targetNpcGameObjectId == npcId && targetNpcBaseId == npcBaseId;
 
     private bool OwnsNpcRepairWindow()
+        => OwnsNpcRepairInteraction() && IsNpcRepairWindowForTarget();
+
+    private bool IsNpcRepairWindowForTarget()
     {
-        if (!OwnsNpcRepairInteraction())
-            return false;
         var repairAddon = GetVisibleAddon<AtkUnitBase>("Repair");
         var agent = AgentRepair.Instance();
         if (repairAddon == null || agent == null || agent->AddonId != repairAddon->Id
@@ -4013,7 +4051,7 @@ public sealed unsafe class UtilityAutomationService
         if (handler == null || handler->Info.EventId.Id != RepairShopEventId)
             return false;
         var npc = handler == null ? null : handler->EventGameObject;
-        return npc != null && OwnsNpcRepairNpc((ulong)npc->GetGameObjectId(), npc->BaseId);
+        return npc != null && MatchesRepairTarget((ulong)npc->GetGameObjectId(), npc->BaseId);
     }
 
     private void SendMoveCommand(Vector3 destination, string label, bool initial)
@@ -4754,6 +4792,7 @@ public sealed unsafe class UtilityAutomationService
         npcRepairDoorInteracted = false;
         activeTask = UtilityTask.None;
         activeNpcRepairMode = NpcRepairMode.InnFallback;
+        scheduledNpcRepair = false;
         startedAtUtc = DateTime.MinValue;
         lastActionUtc = DateTime.MinValue;
         lastMoveCommandUtc = DateTime.MinValue;

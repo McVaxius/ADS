@@ -362,7 +362,7 @@ public sealed class Plugin : IDalamudPlugin
                 ToggleLootUi();
                 return true;
             },
-            StartRepair,
+            mode => StartRepair(mode, scheduled: true),
             StartExtractMateria,
             StartDesynth,
             StartShopPurchase,
@@ -1627,12 +1627,12 @@ public sealed class Plugin : IDalamudPlugin
         return result;
     }
 
-    public bool StartNpcRepair()
+    public bool StartNpcRepair(bool scheduled = false)
     {
         if (!CanStartManualUtility("NPC repair"))
             return false;
 
-        var result = UtilityAutomationService.StartNpcRepair();
+        var result = UtilityAutomationService.StartNpcRepair(scheduled);
         PrintStatus(result ? UtilityAutomationService.StatusMessage : $"NPC repair not started: {UtilityAutomationService.StatusMessage}");
         return result;
     }
@@ -1680,7 +1680,7 @@ public sealed class Plugin : IDalamudPlugin
         return result;
     }
 
-    public bool StartRepair(string mode)
+    public bool StartRepair(string mode, bool scheduled = false)
     {
         var normalized = NormalizeRepairMode(mode);
         if (string.IsNullOrWhiteSpace(normalized))
@@ -1692,7 +1692,7 @@ public sealed class Plugin : IDalamudPlugin
         return normalized switch
         {
             "self" => StartSelfRepair(),
-            "npc" => StartNpcRepair(),
+            "npc" => StartNpcRepair(scheduled),
             "npc-yes-inn" => StartNpcRepairYesInn(),
             "npc-no-inn" => StartNpcRepairNoInn(),
             "npc-no-teleport-no-inn" => StartNpcRepairNoTeleportNoInn(),
