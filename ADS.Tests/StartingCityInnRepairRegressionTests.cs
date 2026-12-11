@@ -1505,6 +1505,112 @@ public sealed class StartingCityInnRepairRegressionTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public unsafe void StalledRepairUsesOneUnlockedFallbackOnlyWhenTravelIsAllowed(bool localOnly, bool sameTerritory)
+    {
+        var aetherytes = RepairAetherytes(SaleExcelModule(repairRouteNames: true),
+            (52, true, 134, 1), (53, true, 141, 1), (100, true, 142, 1));
+        var unlocked = new[] { 52u, 100u };
+        var list = Fake<IAetheryteList>((method, args) => method.Name switch
+        {
+            "get_Length" => unlocked.Length,
+            "get_Item" => Fake<IAetheryteEntry>((entry, _) => entry.Name switch
+            {
+                "get_AetheryteId" => unlocked[(int)args![0]!],
+                "get_GilCost" => 100u,
+                _ => Default(entry.ReturnType),
+            }),
+            _ => Default(method.ReturnType),
+        });
+        using var fixture = new NpcSaleFixture(repair: true, repairAetherytes: aetherytes)
+        {
+            TerritoryId = sameTerritory ? 134u : 130u,
+            VendorPosition = new Vector3(20, 0, 0),
+        };
+        Set(fixture.Service, "cachedLifestreamLoaded", true);
+        Set(fixture.Service, "lifestreamCacheExpiresUtc", DateTime.UtcNow.AddHours(1));
+        var property = typeof(Plugin).GetProperty("AetheryteList", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previousList = property.GetValue(null);
+        var item = new InventoryItem { ItemId = 1681, Condition = 21600 };
+        var equipped = new InventoryContainer { Type = InventoryType.EquippedItems, Items = &item, Size = 1, IsLoaded = true };
+        var manager = new RepairInventoryManager { Equipped = &equipped };
+        var previousManager = InventoryManager.Addresses.Instance.Value;
+        var previousContainer = InventoryManager.Addresses.GetInventoryContainer.Value;
+        try
+        {
+            property.SetValue(null, list);
+            InventoryManager.Addresses.Instance.Value = (nint)(&manager.Manager);
+            InventoryManager.Addresses.GetInventoryContainer.Value =
+                (nint)(delegate* unmanaged<InventoryManager*, InventoryType, InventoryContainer*>)&GetRepairEquippedInventory;
+            Assert.True(localOnly ? fixture.Service.StartNpcRepairNoTeleportNoInn() : fixture.Service.StartNpcRepair());
+            var start = Get(fixture.Service, "startedAtUtc");
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                Assert.DoesNotContain(fixture.Commands, command => command.StartsWith("/li "));
+                Set(fixture.Service, "lastMovementProgressUtc", DateTime.UtcNow.AddSeconds(-4));
+                fixture.Service.Update();
+                if (attempt < 2) fixture.Service.Update();
+            }
+            Assert.True(fixture.Service.IsRunning, fixture.Service.LastFailureMessage);
+            if (localOnly)
+            {
+                Assert.DoesNotContain(fixture.Commands, command => command.StartsWith("/li "));
+                return;
+            }
+
+            Assert.Equal("npc", fixture.Service.ActiveModeName);
+            Assert.Equal(start, Get(fixture.Service, "startedAtUtc"));
+            Assert.Equal("/li Synthetic inn shard", Assert.Single(fixture.Commands, command => command.StartsWith("/li ")));
+            Assert.Equal("/vnav stop", fixture.Commands[^2]);
+            var route = Get(fixture.Service, "activeNpcRepairFieldRoute")!;
+            Assert.Equal(52u, route.GetType().GetProperty("AetheryteId")!.GetValue(route));
+            var now = DateTime.UtcNow;
+            if (sameTerritory)
+            {
+                Invoke(fixture.Service, "UpdateNpcRepairFieldTeleport", now, route);
+                Invoke(fixture.Service, "UpdateNpcRepairFieldTeleport", now.AddSeconds(2), route);
+                Assert.Equal("TeleportingToFieldAetheryte", Get(fixture.Service, "npcRepairTravelStage")!.ToString());
+                fixture.Loading = true;
+                fixture.Service.Update();
+                fixture.Loading = false;
+            }
+            fixture.TerritoryId = 134;
+            Invoke(fixture.Service, "UpdateNpcRepairFieldTeleport", now.AddSeconds(3), route);
+            Invoke(fixture.Service, "UpdateNpcRepairFieldTeleport", now.AddSeconds(5), route);
+            Assert.Equal("AwaitingRepairNpc", Get(fixture.Service, "npcRepairTravelStage")!.ToString());
+            fixture.Service.Update();
+            if (sameTerritory)
+            {
+                Assert.True(fixture.Service.IsRunning);
+                item.Condition = 30000;
+                fixture.Service.Update();
+                Assert.False(fixture.Service.IsRunning);
+                Assert.Contains("fully repaired", fixture.Service.LastSuccessMessage);
+                Assert.Empty(fixture.Service.LastFailureMessage);
+                return;
+            }
+
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                Set(fixture.Service, "lastMovementProgressUtc", DateTime.UtcNow.AddSeconds(-4));
+                fixture.Service.Update();
+                if (attempt < 2) fixture.Service.Update();
+            }
+            Assert.False(fixture.Service.IsRunning);
+            Assert.Contains("fallback stalled", fixture.Service.LastFailureMessage);
+            Assert.Single(fixture.Commands, command => command.StartsWith("/li "));
+        }
+        finally
+        {
+            property.SetValue(null, previousList);
+            InventoryManager.Addresses.Instance.Value = previousManager;
+            InventoryManager.Addresses.GetInventoryContainer.Value = previousContainer;
+        }
+    }
+
+    [Theory]
     [InlineData(false, 79f, true)]
     [InlineData(false, 81f, false)]
     [InlineData(true, 119f, true)]
@@ -2904,6 +3010,7 @@ public sealed class StartingCityInnRepairRegressionTests
             if (module != null) WriteField(() => row.AethernetName.RowId, 1);
             if (entry.Main)
             {
+                if (module != null) WriteField(() => row.PlaceName.RowId, 1);
                 var found = false;
                 for (var offset = 0; offset < bytes.Length && !found; offset++)
                 for (var bit = 1; bit <= 128 && !found; bit <<= 1)

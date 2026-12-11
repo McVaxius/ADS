@@ -79,6 +79,7 @@ public sealed unsafe class UtilityAutomationService
     private static readonly TimeSpan MenuRetryCooldown = TimeSpan.FromMilliseconds(1500);
     private static readonly TimeSpan MaterializeResultWait = TimeSpan.FromMilliseconds(800);
     private const int RepairConfirmMaxAttempts = 3;
+    private const int RepairApproachStallLimit = 3;
     private static readonly InnRepairRouteSeed[] InnRepairRouteSeeds =
     [
         new(
@@ -165,6 +166,16 @@ public sealed unsafe class UtilityAutomationService
     [
         100, // Ala Gannha - Independent Mender observed near the aetheryte.
         108, // The House of the Fierce - Independent Mender observed near the aetheryte.
+    ];
+
+    private static readonly HashSet<uint> RepairStallFallbackAetheryteIds =
+    [
+        52, // Summerford Farms
+        13, // Swiftperch
+        3,  // Bentbranch Meadows
+        53, // Black Brush Station
+        17, // Horizon
+        4,  // The Hawthorne Hut
     ];
 
     private static readonly string[] FieldRepairDeniedNameTerms =
@@ -290,6 +301,8 @@ public sealed unsafe class UtilityAutomationService
     private DateTime lastMoveCommandUtc = DateTime.MinValue;
     private DateTime lastMovementProgressUtc = DateTime.MinValue;
     private Vector3 lastMovementProgressPosition;
+    private int npcRepairApproachStalls;
+    private bool npcRepairStallFallback;
     private DateTime lastInteractUtc = DateTime.MinValue;
     private DateTime lastMenuSelectionUtc = DateTime.MinValue;
     private DateTime repairWindowSeenUtc = DateTime.MinValue;
@@ -1824,6 +1837,7 @@ public sealed unsafe class UtilityAutomationService
     private bool IsNpcRepairFieldRouteAttemptActive()
         => activeTask == UtilityTask.NpcRepair
             && activeNpcRepairMode == NpcRepairMode.NoInn
+            && !npcRepairStallFallback
             && activeNpcRepairFieldRoute.HasValue
             && npcRepairTravelStage is NpcRepairTravelStage.TeleportingToFieldAetheryte
                 or NpcRepairTravelStage.AwaitingRepairNpc;
@@ -2018,6 +2032,9 @@ public sealed unsafe class UtilityAutomationService
         }
         if (condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51] || objectTable.LocalPlayer == null)
         {
+            if (npcRepairStallFallback && npcRepairTravelStage == NpcRepairTravelStage.TeleportingToFieldAetheryte
+                && (condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51]))
+                npcRepairFieldRouteSawLoading = true;
             npcRepairInnArrivalReadyUtc = DateTime.MinValue;
             if (lastMoveCommandUtc != DateTime.MinValue)
                 StopMovementIfNpcRepair();
@@ -3139,7 +3156,9 @@ public sealed unsafe class UtilityAutomationService
                 if (string.IsNullOrWhiteSpace(aetheryteName))
                     continue;
 
-                if (!IsEligibleFieldRepairAetheryte(aetheryte.RowId, aetheryteName, territoryName))
+                if (npcRepairStallFallback
+                    ? !RepairStallFallbackAetheryteIds.Contains(aetheryte.RowId)
+                    : !IsEligibleFieldRepairAetheryte(aetheryte.RowId, aetheryteName, territoryName))
                     continue;
 
                 eligibleCount++;
@@ -3161,13 +3180,15 @@ public sealed unsafe class UtilityAutomationService
             log.Warning(ex, "[ADS][Utility] Failed to inspect unlocked aetherytes for NPC repair field travel.");
         }
 
-        var selectedRoute = candidates
-            .OrderBy(candidate => GetPreferredFieldRepairRouteRank(candidate.AetheryteId))
-            .ThenBy(candidate => candidate.TerritoryTypeId == clientState.TerritoryType ? 0 : 1)
-            .ThenBy(candidate => candidate.GilCost)
-            .ThenBy(candidate => candidate.TerritoryName, StringComparer.Ordinal)
-            .ThenBy(candidate => candidate.AetheryteName, StringComparer.Ordinal)
-            .FirstOrDefault();
+        var selectedRoute = npcRepairStallFallback && candidates.Count > 0
+            ? candidates[Random.Shared.Next(candidates.Count)]
+            : candidates
+                .OrderBy(candidate => GetPreferredFieldRepairRouteRank(candidate.AetheryteId))
+                .ThenBy(candidate => candidate.TerritoryTypeId == clientState.TerritoryType ? 0 : 1)
+                .ThenBy(candidate => candidate.GilCost)
+                .ThenBy(candidate => candidate.TerritoryName, StringComparer.Ordinal)
+                .ThenBy(candidate => candidate.AetheryteName, StringComparer.Ordinal)
+                .FirstOrDefault();
 
         if (selectedRoute.AetheryteId == 0)
         {
@@ -3294,7 +3315,8 @@ public sealed unsafe class UtilityAutomationService
 
     private bool TrySendNpcRepairFieldTeleport(ResolvedFieldRepairRoute route)
     {
-        if (npcSaleRequest && Plugin.PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc())
+        var trackTravel = npcSaleRequest || npcRepairStallFallback;
+        if (trackTravel && Plugin.PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc())
             return false;
         var command = $"/li {route.AetheryteName}";
         npcRepairTravelCommandUtc = DateTime.UtcNow;
@@ -3305,9 +3327,9 @@ public sealed unsafe class UtilityAutomationService
         if (!GameInteractionHelper.TrySendChatCommand(commandManager, command, log))
             return false;
 
-        if (npcSaleRequest)
+        if (trackTravel)
             npcRepairOwnsInnTravel = true;
-        log.Information($"[ADS][Utility] No local repair NPC was found; sent {command} for field repair route {FormatFieldRepairRoute(route)}.");
+        log.Information($"[ADS][Utility] Sent {command} for field repair route {FormatFieldRepairRoute(route)}.");
         return true;
     }
 
@@ -3362,10 +3384,12 @@ public sealed unsafe class UtilityAutomationService
 
     private void UpdateNpcRepairFieldTeleport(DateTime now, ResolvedFieldRepairRoute route)
     {
-        if (npcSaleRequest && Plugin.PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc())
+        var trackTravel = npcSaleRequest || npcRepairStallFallback;
+        if (trackTravel && Plugin.PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc())
         {
             npcRepairInnArrivalReadyUtc = DateTime.MinValue;
-            StatusMessage = "Waiting for ADS sale travel through Lifestream to finish.";
+            StatusMessage = npcSaleRequest ? "Waiting for ADS sale travel through Lifestream to finish."
+                : "Waiting for repair travel through Lifestream to finish.";
             return;
         }
         if (condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51])
@@ -3379,7 +3403,8 @@ public sealed unsafe class UtilityAutomationService
             return;
         }
 
-        if (clientState.TerritoryType != route.TerritoryTypeId)
+        if (clientState.TerritoryType != route.TerritoryTypeId
+            || npcRepairStallFallback && route.TerritoryTypeId == npcRepairFieldRouteStartTerritoryId && !npcRepairFieldRouteSawLoading)
         {
             npcRepairInnArrivalReadyUtc = DateTime.MinValue;
             StatusMessage = now - npcRepairTravelCommandUtc < LifestreamTeleportSettleCooldown
@@ -3399,15 +3424,15 @@ public sealed unsafe class UtilityAutomationService
             return;
         }
 
-        if (npcSaleRequest && npcRepairInnArrivalReadyUtc == DateTime.MinValue)
+        if (trackTravel && npcRepairInnArrivalReadyUtc == DateTime.MinValue)
             npcRepairInnArrivalReadyUtc = now;
-        var settledSince = npcSaleRequest ? npcRepairInnArrivalReadyUtc : npcRepairTravelCommandUtc;
+        var settledSince = trackTravel ? npcRepairInnArrivalReadyUtc : npcRepairTravelCommandUtc;
         if (now - settledSince < UiSettleCooldown)
         {
             StatusMessage = $"Waiting for {route.TerritoryName} to settle after the field-aetheryte hop.";
             return;
         }
-        if (npcSaleRequest)
+        if (trackTravel)
             npcRepairOwnsInnTravel = false;
 
         SetNpcRepairTravelStage(
@@ -3640,6 +3665,11 @@ public sealed unsafe class UtilityAutomationService
     {
         exhaustedMessage = string.Empty;
         RecordNpcRepairFieldRouteFailure(failedRoute, failureReason);
+        if (npcRepairStallFallback)
+        {
+            exhaustedMessage = $"NPC repair fallback failed: {failureReason}";
+            return false;
+        }
         if (npcSaleRequest)
         {
             StopOwnedNpcRepairTravel();
@@ -4021,9 +4051,19 @@ public sealed unsafe class UtilityAutomationService
 
         if (!initial)
         {
-            if (InnEntryService.IsMovementStalled(player.Position, now, ref lastMovementProgressPosition, ref lastMovementProgressUtc))
+            var previousProgressUtc = lastMovementProgressUtc;
+            var stalled = InnEntryService.IsMovementStalled(player.Position, now, ref lastMovementProgressPosition, ref lastMovementProgressUtc);
+            if (previousProgressUtc != DateTime.MinValue && lastMovementProgressUtc != previousProgressUtc)
+                npcRepairApproachStalls = 0;
+            if (stalled)
             {
                 StopMovementIfNpcRepair();
+                if (!npcSaleRequest && !UsesCityRepairRoute && activeNpcRepairMode != NpcRepairMode.NoTeleportNoInn
+                    && npcRepairTravelStage == NpcRepairTravelStage.None && ++npcRepairApproachStalls >= RepairApproachStallLimit)
+                {
+                    StartNpcRepairStallFallback(label);
+                    return;
+                }
                 log.Warning($"[ADS][Utility] No movement for 3 seconds toward {label}; cancelled navigation and will retry from the current position.");
                 return;
             }
@@ -4062,6 +4102,35 @@ public sealed unsafe class UtilityAutomationService
         lastMovementProgressUtc = now;
         lastMovementProgressPosition = player.Position;
         log.Information($"[ADS][Utility] {(initial ? "Starting" : "Refreshing")} movement toward {label}.");
+    }
+
+    private void StartNpcRepairStallFallback(string npcName)
+    {
+        if (npcRepairStallFallback)
+        {
+            Fail($"NPC repair fallback stalled on the way to {npcName}.");
+            return;
+        }
+
+        npcRepairStallFallback = true;
+        npcRepairApproachStalls = 0;
+        if ((activeNpcRepairMode == NpcRepairMode.NoInn && !CanStartNpcRepairNoInnHere())
+            || !IsLifestreamLoaded() || !TryResolveFieldRepairRoute(out var route))
+        {
+            Fail($"NPC repair stalled on the way to {npcName}; no field repair fallback was available.");
+            return;
+        }
+
+        if (!TrySendNpcRepairFieldTeleport(route))
+        {
+            Fail($"NPC repair stalled on the way to {npcName}; could not travel to {route.AetheryteName}.");
+            return;
+        }
+
+        activeNpcRepairFieldRoute = route;
+        ResetRepairSubmission();
+        SetNpcRepairTravelStage(NpcRepairTravelStage.TeleportingToFieldAetheryte,
+            $"Movement toward {npcName} stalled; trying {route.AetheryteName} for NPC repair.");
     }
 
     private void StopMovementIfNpcRepair()
@@ -4690,6 +4759,8 @@ public sealed unsafe class UtilityAutomationService
         lastMoveCommandUtc = DateTime.MinValue;
         lastMovementProgressUtc = DateTime.MinValue;
         lastMovementProgressPosition = default;
+        npcRepairApproachStalls = 0;
+        npcRepairStallFallback = false;
         lastInteractUtc = DateTime.MinValue;
         lastMenuSelectionUtc = DateTime.MinValue;
         repairWindowSeenUtc = DateTime.MinValue;
