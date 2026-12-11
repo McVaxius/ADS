@@ -66,7 +66,7 @@ public sealed unsafe class UtilityAutomationService
     private const int FullyRepairedConditionPercent = 100;
     private static readonly AgentSalvage.SalvageItemCategory[] AllDesynthCategories = Enum.GetValues<AgentSalvage.SalvageItemCategory>();
 
-    private static readonly TimeSpan OverallTimeout = TimeSpan.FromSeconds(120);
+    private static readonly TimeSpan OverallTimeout = TimeSpan.FromSeconds(600);
     private static readonly TimeSpan NpcRepairTravelTimeout = TimeSpan.FromSeconds(75);
     private static readonly TimeSpan UiRetryCooldown = TimeSpan.FromMilliseconds(900);
     private static readonly TimeSpan UiSettleCooldown = TimeSpan.FromMilliseconds(1400);
