@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-12 - 2.1.0.6 - Combat recovery after death
+
+- **Fixed rotations staying off after a death in ADS-owned duties.** ADS temporarily disables Clear Preset on Death in BossMod Reborn and GodMod while it owns the duty and restores the previous setting when ownership ends.
+
 ## 2026-12-11 - 2.1.0.4 - Scheduled NPC repair
 
 - **Fixed DAD schedules stopping when an NPC window blocks repair.** ADS closes leftover windows from the selected mender and waits for blocking dialogs to clear before continuing the same repair attempt.

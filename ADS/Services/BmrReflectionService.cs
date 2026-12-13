@@ -35,6 +35,9 @@ public sealed class BmrReflectionService : IDisposable
     private readonly HashSet<uint> dutySuppressedOids = [];
     private uint dutyPolicyCfc;
     private uint dutyPolicyQuest;
+    private readonly Dictionary<string, WeakReference<object>> dutyDeathPresetOverrides = new(StringComparer.Ordinal);
+    private bool protectingDutyDeathPresets;
+    private volatile bool dutyDeathPresetProvidersChanged;
 
     private BmrReflectionStatus lastStatus;
     private object? trackedRegistry;
@@ -61,6 +64,7 @@ public sealed class BmrReflectionService : IDisposable
         this.log = log;
 
         lastStatus = BuildDisabledStatus("Reflection tools disabled.");
+        pluginInterface.ActivePluginsChanged += OnActivePluginsChanged;
     }
 
     public BmrReflectionStatus Status
@@ -101,13 +105,18 @@ public sealed class BmrReflectionService : IDisposable
 
     public void Dispose()
     {
+        pluginInterface.ActivePluginsChanged -= OnActivePluginsChanged;
         ReleaseDutyPolicy();
         UpdateDutyPolicyCleanup();
     }
 
     public void ReleaseDutyPolicy()
     {
-        lock (syncRoot) (dutyPolicyCfc, dutyPolicyQuest) = (0, 0);
+        lock (syncRoot)
+        {
+            (dutyPolicyCfc, dutyPolicyQuest) = (0, 0);
+            RestoreDutyDeathPresets();
+        }
     }
 
     // Native cleanup is called from the framework path, including excluded-territory frames.
@@ -149,7 +158,95 @@ public sealed class BmrReflectionService : IDisposable
     public void SetDutyPolicy(DutyContextSnapshot context, OwnershipMode mode, bool disableBmr)
     {
         var identity = ResolveDutyPolicyIdentity(context, mode, disableBmr);
-        lock (syncRoot) (dutyPolicyCfc, dutyPolicyQuest) = identity;
+        lock (syncRoot)
+        {
+            (dutyPolicyCfc, dutyPolicyQuest) = identity;
+            var ownsDuty = mode is OwnershipMode.OwnedStartOutside or OwnershipMode.OwnedStartInside or OwnershipMode.OwnedResumeInside
+                || mode == OwnershipMode.Leaving && protectingDutyDeathPresets;
+            // Respawn transitions can briefly clear the duty flags.
+            var insideDuty = context.InInstancedDuty || protectingDutyDeathPresets && context.IsUnsafeTransition;
+            if (ownsDuty && insideDuty && context.PluginEnabled && context.IsLoggedIn
+                && !AutomationTerritoryPolicy.IsAutomationExcludedTerritory(context.TerritoryTypeId))
+                ProtectDutyDeathPresets();
+            else
+                RestoreDutyDeathPresets();
+        }
+    }
+
+    private static bool SupportsDeathPresetOverride(string name) => name is "BossModReborn" or "GodMod";
+
+    private void OnActivePluginsChanged(IActivePluginsChangedEventArgs args)
+    {
+        if (args.AffectedInternalNames.Any(SupportsDeathPresetOverride))
+            dutyDeathPresetProvidersChanged = true;
+    }
+
+    private void ProtectDutyDeathPresets()
+    {
+        if (protectingDutyDeathPresets && !dutyDeathPresetProvidersChanged)
+            return;
+
+        protectingDutyDeathPresets = true;
+        dutyDeathPresetProvidersChanged = false;
+        foreach (var provider in pluginInterface.InstalledPlugins)
+        {
+            if (!provider.IsLoaded || !SupportsDeathPresetOverride(provider.InternalName))
+                continue;
+
+            try
+            {
+                var localPlugin = GetLocalPlugin(provider);
+                var instance = localPlugin is null ? null : GetFieldValue(localPlugin, "instance");
+                var rotationManager = instance?.GetType().Assembly.GetType("BossMod.Autorotation.RotationModuleManager");
+                var config = rotationManager?.GetField("Config", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+                var setting = config?.GetType().GetField("ClearPresetOnDeath");
+                if (setting?.FieldType != typeof(bool))
+                {
+                    log.Warning("[ADS] Could not read {Provider} Clear Preset on Death for this duty.", provider.InternalName);
+                    continue;
+                }
+
+                if (setting.GetValue(config) is true)
+                {
+                    setting.SetValue(config, false);
+                    dutyDeathPresetOverrides[provider.InternalName] = new(config!);
+                    log.Information("[ADS] Disabled {Provider} Clear Preset on Death for the owned duty.", provider.InternalName);
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Warning(ex, "[ADS] Could not disable {Provider} Clear Preset on Death.", provider.InternalName);
+            }
+        }
+    }
+
+    private void RestoreDutyDeathPresets()
+    {
+        if (!protectingDutyDeathPresets)
+            return;
+
+        protectingDutyDeathPresets = false;
+        foreach (var (provider, reference) in dutyDeathPresetOverrides)
+        {
+            try
+            {
+                if (reference.TryGetTarget(out var config))
+                {
+                    var setting = config.GetType().GetField("ClearPresetOnDeath");
+                    if (setting?.GetValue(config) is false)
+                    {
+                        setting.SetValue(config, true);
+                        // A native config save during the duty can include the temporary value.
+                        FireConfigModified(config);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Warning(ex, "[ADS] Could not restore {Provider} Clear Preset on Death.", provider);
+            }
+        }
+        dutyDeathPresetOverrides.Clear();
     }
 
     internal static (uint Cfc, uint Quest) ResolveDutyPolicyIdentity(DutyContextSnapshot context, OwnershipMode mode, bool disabled)
@@ -852,9 +949,13 @@ public sealed class BmrReflectionService : IDisposable
     {
         try
         {
-            var modified = GetMemberValue(config, "Modified");
-            var fire = modified is null ? null : FindMethod(modified.GetType(), "Fire", Type.EmptyTypes);
-            fire?.Invoke(modified, []);
+            // Avoid retaining provider config types after a reload.
+            const BindingFlags members = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+            var type = config.GetType();
+            var modified = type.GetField("Modified", members)?.GetValue(config)
+                           ?? type.GetProperty("Modified", members)?.GetValue(config);
+            var fire = modified?.GetType().GetMethod("Fire", members, binder: null, Type.EmptyTypes, modifiers: null);
+            fire?.Invoke(modified, null);
         }
         catch (Exception ex)
         {

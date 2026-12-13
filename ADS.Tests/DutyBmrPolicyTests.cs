@@ -176,6 +176,61 @@ public sealed class DutyBmrPolicyTests
         Assert.Equal([501u], manager.Recreated);
     }
 
+    [Theory]
+    [InlineData("BossModReborn", true)]
+    [InlineData("GodMod", true)]
+    [InlineData("BossModReborn", false)]
+    [InlineData("GodMod", false)]
+    public void OwnedDutyTemporarilyPreservesTheNativeRotationThroughDeath(string providerName, bool savedSetting)
+    {
+        var provider = DispatchProxy.Create<IExposedPlugin, DeathPresetProviderProxy>();
+        ((DeathPresetProviderProxy)(object)provider).ProviderName = providerName;
+        var pluginInterface = DispatchProxy.Create<IDalamudPluginInterface, EmptyPluginsProxy>();
+        ((EmptyPluginsProxy)(object)pluginInterface).Plugins = [provider];
+        var nativeSettings = BossMod.Autorotation.RotationModuleManager.Config;
+        nativeSettings.ClearPresetOnDeath = savedSetting;
+        nativeSettings.Modified.Count = 0;
+        using var service = new BmrReflectionService(pluginInterface, new Configuration(), Log());
+
+        service.SetDutyPolicy(Context(), OwnershipMode.Observing, false);
+        Assert.Equal(savedSetting, nativeSettings.ClearPresetOnDeath);
+        service.SetDutyPolicy(Context(inDuty: false), OwnershipMode.OwnedStartOutside, false);
+        Assert.Equal(savedSetting, nativeSettings.ClearPresetOnDeath);
+
+        service.SetDutyPolicy(Context(), OwnershipMode.OwnedStartOutside, false);
+        Assert.False(nativeSettings.ClearPresetOnDeath);
+        Assert.Equal(0, nativeSettings.Modified.Count);
+        service.SetDutyPolicy(Context(transition: true, inDuty: false), OwnershipMode.OwnedStartOutside, false);
+        Assert.False(nativeSettings.ClearPresetOnDeath);
+        service.SetDutyPolicy(Context(), OwnershipMode.OwnedStartOutside, false);
+        service.SetDutyPolicy(Context(inDuty: false), OwnershipMode.OwnedStartOutside, false);
+        Assert.Equal(savedSetting, nativeSettings.ClearPresetOnDeath);
+
+        service.SetDutyPolicy(Context(), OwnershipMode.OwnedResumeInside, false);
+        Assert.False(nativeSettings.ClearPresetOnDeath);
+        service.ReleaseDutyPolicy();
+        Assert.Equal(savedSetting, nativeSettings.ClearPresetOnDeath);
+        Assert.Equal(savedSetting ? 2 : 0, nativeSettings.Modified.Count);
+    }
+
+    public class DeathPresetProviderProxy : DispatchProxy
+    {
+        public string ProviderName = string.Empty;
+        private readonly LocalPlugin plugin = new();
+
+        protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name switch
+        {
+            "get_InternalName" or "get_Name" => ProviderName,
+            "get_IsLoaded" => true,
+            _ => null,
+        };
+
+        private sealed class LocalPlugin
+        {
+            public readonly object instance = new BossMod.Autorotation.AutorotationConfig();
+        }
+    }
+
     private sealed class Info(string groupType, uint groupId)
     {
         public string GroupType = groupType;
@@ -183,8 +238,10 @@ public sealed class DutyBmrPolicyTests
     }
     public class EmptyPluginsProxy : DispatchProxy
     {
+        public IExposedPlugin[] Plugins = [];
+
         protected override object? Invoke(MethodInfo? method, object?[]? args)
-            => method?.Name == "get_InstalledPlugins" ? Array.Empty<IExposedPlugin>() : null;
+            => method?.Name == "get_InstalledPlugins" ? Plugins : null;
     }
     private sealed class Actor(uint oid) { public uint OID = oid; }
     private sealed class Module(uint oid) : IDisposable
@@ -214,9 +271,10 @@ public sealed class DutyBmrPolicyTests
         SupportLevel = DutySupportLevel.PassiveOnly, ClearanceStatus = DutyClearanceStatus.NotCleared,
         IsPlannedTest = false, IsMainScenario = false,
     };
-    private static DutyContextSnapshot Context(bool transition = false, DutyCategory category = DutyCategory.Solo, uint territory = 22, uint dutyTerritory = 22) => new()
+    private static DutyContextSnapshot Context(bool transition = false, DutyCategory category = DutyCategory.Solo,
+        uint territory = 22, uint dutyTerritory = 22, bool inDuty = true) => new()
     {
-        PluginEnabled = true, IsLoggedIn = true, BoundByDuty = true, BoundByDuty56 = false,
+        PluginEnabled = true, IsLoggedIn = true, BoundByDuty = inDuty, BoundByDuty56 = false,
         BetweenAreas = transition, BetweenAreas51 = false, Jumping = false, Jumping61 = false,
         Occupied33 = false, OccupiedInQuestEvent = false, OccupiedInEvent = false,
         OccupiedInCutSceneEvent = false, WatchingCutscene = false, InCombat = false, Mounted = false,
