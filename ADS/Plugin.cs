@@ -904,7 +904,7 @@ public sealed class Plugin : IDalamudPlugin
         else if (pendingRemoteJsonOwnedDutyRestart is not { IsPending: true })
             pendingRemoteJsonOwnedDutyRestart = RemoteJsonOwnedDutyRestart.Capture(context, ExecutionService.CurrentMode);
 
-        RemoteJsonUpdateService.TryStartUpdate(force: true, "operator Update button", manualUpdate: true,
+        RemoteJsonUpdateService.TryStartUpdate(force: true, "manual request", manualUpdate: true,
             pendingRemoteJsonOwnedDutyRestart);
     }
 
@@ -3652,6 +3652,7 @@ public sealed class Plugin : IDalamudPlugin
                 "/ads loot|l - toggle the loot control window\n" +
                 "/ads debug on|off|status|release - toggle mini-window debug strafe controls\n" +
                 "/ads rules - toggle the rules editor\n" +
+                "/ads rules update - download and reload the published rules\n" +
                 "/ads dialogs - toggle the dialog rules editor\n" +
                 "/ads hl - toggle the Higher/Lower calibration window\n" +
                 "/ads treasure - open treasure route editor\n" +
@@ -3810,6 +3811,13 @@ public sealed class Plugin : IDalamudPlugin
         {
             TreasureFollowerDutyExitMonitorService.Disarm("manual command");
             PrintStatus(TreasureFollowerDutyExitMonitorService.Status);
+            return;
+        }
+
+        if (trimmed.Equals("rules update", StringComparison.OrdinalIgnoreCase))
+        {
+            ForceRemoteJsonUpdate();
+            PrintStatus(RemoteJsonUpdateService.LastUpdateStatus);
             return;
         }
 

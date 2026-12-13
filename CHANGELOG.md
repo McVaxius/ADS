@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-13 - 2.1.0.7 - Rules refresh command
+
+- **Added `/ads rules update`.** Download and reload the published ADS rules directly from chat.
+
 ## 2026-12-12 - 2.1.0.6 - Combat recovery after death
 
 - **Fixed rotations staying off after a death in ADS-owned duties.** ADS temporarily disables Clear Preset on Death in BossMod Reborn and GodMod while it owns the duty and restores the previous setting when ownership ends.

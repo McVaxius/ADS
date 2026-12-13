@@ -336,6 +336,8 @@ Open with `/ads mini` or Main > Tools > Compact Controls.
 
 ### Refresh Rules And Data
 
+Run `/ads rules update` in chat to start the refresh and show its status.
+
 1. Open Main > Tools or Settings > Data & Rules.
 2. Select **Update Remote JSON Cache** or **Update rules cache**.
 3. Wait for completion status and refreshed file/byte lines.
