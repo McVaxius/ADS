@@ -273,7 +273,8 @@ public sealed class Plugin : IDalamudPlugin
         SoloDutyLeaveNoticeService = new SoloDutyLeaveNoticeService(
             message => ToastGui.ShowNormal(message),
             message => Log.Warning(message));
-        DialogAutomationService = new DialogAutomationService(GameGui, DialogYesNoRuleService, Log);
+        DialogAutomationService = new DialogAutomationService(GameGui, DialogYesNoRuleService, Log,
+            () => DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>().GetRowOrDefault(102631)?.Text.ExtractText());
         TreasureHighLowDiagnosticService = new TreasureHighLowDiagnosticService(GameGui, ObjectTable, ClientState, DataManager, Log, Configuration, configDirectory, assetRoot);
         HigherLowerServerEventTraceService = new HigherLowerServerEventTraceService(ObjectTable, ClientState, PartyList, SigScanner, GameInteropProvider, TreasureHighLowDiagnosticService, Log);
         ExecutionService.ReadCrystalTowerEvents = HigherLowerServerEventTraceService.GetRowsSnapshot;

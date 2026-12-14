@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-14 - 2.1.0.8 - Localized treasure passage
+
+- **Fixed the sealed-area confirmation on translated clients.** ADS reads the treasure passage prompt from the game, including on global clients using a Traditional Chinese text patch.
+
 ## 2026-12-13 - 2.1.0.7 - Rules refresh command
 
 - **Added `/ads rules update`.** Download and reload the published ADS rules directly from chat.

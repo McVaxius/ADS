@@ -33,6 +33,7 @@ public sealed class DialogAutomationService
     private readonly IGameGui gameGui;
     private readonly DialogYesNoRuleService ruleService;
     private readonly IPluginLog log;
+    private readonly Func<string?>? treasurePassageText;
     private DialogYesNoRuleManifest observedRuleManifest;
     private DateTime lastDialogCheckUtc = DateTime.MinValue;
     private string pendingActionKey = string.Empty;
@@ -52,11 +53,12 @@ public sealed class DialogAutomationService
     private string suppressedSelectYesNoPrompt = string.Empty;
     private string loggedTreasurePassageAcceptedKey = string.Empty;
 
-    public DialogAutomationService(IGameGui gameGui, DialogYesNoRuleService ruleService, IPluginLog log)
+    public DialogAutomationService(IGameGui gameGui, DialogYesNoRuleService ruleService, IPluginLog log, Func<string?>? treasurePassageText = null)
     {
         this.gameGui = gameGui;
         this.ruleService = ruleService;
         this.log = log;
+        this.treasurePassageText = treasurePassageText;
         observedRuleManifest = ruleService.Current;
     }
 
@@ -404,7 +406,7 @@ public sealed class DialogAutomationService
         {
             Enabled = true,
             Addon = "SelectYesno",
-            PromptPattern = TreasurePassagePrompt,
+            PromptPattern = DialogPrompt,
             MatchMode = "Equals",
             Response = "Yes",
             Delay = 0,
@@ -645,8 +647,10 @@ public sealed class DialogAutomationService
     private static bool IsSelectYesnoAddon(string addonName)
         => string.Equals(addonName, "SelectYesno", StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsTreasurePassagePrompt(string prompt)
-        => string.Equals(prompt?.Trim(), TreasurePassagePrompt, StringComparison.OrdinalIgnoreCase);
+    private bool IsTreasurePassagePrompt(string prompt)
+        => string.Equals(prompt.Trim(), TreasurePassagePrompt, StringComparison.OrdinalIgnoreCase)
+            || (treasurePassageText?.Invoke()?.Trim() is { Length: > 0 } localized
+                && string.Equals(prompt.Trim(), localized, StringComparison.Ordinal));
 
     private static string BuildTreasurePassageActionKey(string prompt)
         => $"{TreasurePassageActionKeyPrefix}{prompt.Trim()}";
