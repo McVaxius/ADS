@@ -21,11 +21,14 @@ using Lumina.Excel.Sheets;
 using ADS.Services;
 using ADS.Models;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.Event;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using NativeGameObject = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObject;
+using NativeGameObjectId = FFXIVClientStructs.FFXIV.Client.Game.Object.GameObjectId;
 using Xunit;
 
 namespace ADS.Tests;
@@ -1504,6 +1507,45 @@ public sealed class StartingCityInnRepairRegressionTests
     }
 
     [Fact]
+    public unsafe void ScheduledRepairClosesOnlyTheSelectedMendersConfirmation()
+    {
+        using var fixture = new NpcSaleFixture(repair: true);
+        Assert.True(fixture.Service.StartNpcRepair(scheduled: true));
+        var npcVtable = new NativeGameObject.GameObjectVirtualTable { GetGameObjectId = &RepairMenderObjectId };
+        var npc = new NativeGameObject { VirtualTable = &npcVtable, EntityId = 100, BaseId = 10 };
+        var handler = new CustomTalkEventHandler { EventGameObject = &npc };
+        handler.Info.EventId.Id = 720915;
+        var callback = new NpcRepairCallback { EventHandler = &handler };
+        var agent = new AgentRepair { NpcRepairCallback = &callback, DialogAddonId = 17 };
+        var addonVtable = new AtkUnitBase.AtkUnitBaseVirtualTable
+        {
+            Close = (delegate* unmanaged<AtkUnitBase*, bool, bool>)(delegate* unmanaged<AtkUnitBase*, byte, byte>)&CloseRepairFixtureAddon,
+        };
+        var confirmation = new AtkUnitBase { VirtualTable = &addonVtable, Id = 18, IsVisible = true };
+
+        Assert.False(fixture.Service.TryCloseBlockingNpcRepairUi(&agent, null, &confirmation));
+        Assert.True(confirmation.IsVisible);
+        confirmation.Id = 17;
+        npc.EntityId = 101;
+        Assert.False(fixture.Service.TryCloseBlockingNpcRepairUi(&agent, null, &confirmation));
+        Assert.True(confirmation.IsVisible);
+        npc.EntityId = 100;
+        Assert.True(fixture.Service.TryCloseBlockingNpcRepairUi(&agent, null, &confirmation));
+        Assert.False(confirmation.IsVisible);
+        Assert.True(fixture.Service.IsRunning);
+    }
+
+    [UnmanagedCallersOnly]
+    private static unsafe NativeGameObjectId RepairMenderObjectId(NativeGameObject* npc) => npc->EntityId;
+
+    [UnmanagedCallersOnly]
+    private static unsafe byte CloseRepairFixtureAddon(AtkUnitBase* addon, byte fireCallback)
+    {
+        addon->IsVisible = fireCallback == 0;
+        return fireCallback;
+    }
+
+    [Fact]
     public void FailedRepairInteractionDoesNotOwnALaterNpcMenu()
     {
         using var fixture = new NpcSaleFixture(repair: true);
@@ -1529,10 +1571,13 @@ public sealed class StartingCityInnRepairRegressionTests
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public unsafe void StalledRepairUsesOneUnlockedFallbackOnlyWhenTravelIsAllowed(bool localOnly, bool sameTerritory)
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(false, false, true, false)]
+    [InlineData(false, false, true, true)]
+    public unsafe void StalledRepairUsesOneUnlockedFallbackOnlyWhenTravelIsAllowed(
+        bool localOnly, bool sameTerritory, bool scheduledMenderInRange, bool unverifiedConfirmation)
     {
         var aetherytes = RepairAetherytes(SaleExcelModule(repairRouteNames: true),
             (52, true, 134, 1), (53, true, 141, 1), (100, true, 142, 1));
@@ -1551,12 +1596,18 @@ public sealed class StartingCityInnRepairRegressionTests
         using var fixture = new NpcSaleFixture(repair: true, repairAetherytes: aetherytes)
         {
             TerritoryId = sameTerritory ? 134u : 130u,
-            VendorPosition = new Vector3(20, 0, 0),
+            VendorPosition = new Vector3(scheduledMenderInRange ? 2.9f : 20f, 0, 0),
+            BlockingUi = unverifiedConfirmation ? "confirmation" : null,
         };
         Set(fixture.Service, "cachedLifestreamLoaded", true);
         Set(fixture.Service, "lifestreamCacheExpiresUtc", DateTime.UtcNow.AddHours(1));
         var property = typeof(Plugin).GetProperty("AetheryteList", BindingFlags.Static | BindingFlags.NonPublic)!;
         var previousList = property.GetValue(null);
+        var mender = new NativeGameObject { EntityId = 100, BaseId = 10 };
+        var fallbackMender = new NativeGameObject { EntityId = 101, BaseId = 10 };
+        var nativeTargetSystem = new RepairTargetSystem();
+        var previousTargetSystem = TargetSystem.Addresses.Instance.Value;
+        var previousInteract = TargetSystem.Addresses.InteractWithObject.Value;
         var item = new InventoryItem { ItemId = 1681, Condition = 21600 };
         var equipped = new InventoryContainer { Type = InventoryType.EquippedItems, Items = &item, Size = 1, IsLoaded = true };
         var manager = new RepairInventoryManager { Equipped = &equipped };
@@ -1568,14 +1619,28 @@ public sealed class StartingCityInnRepairRegressionTests
             InventoryManager.Addresses.Instance.Value = (nint)(&manager.Manager);
             InventoryManager.Addresses.GetInventoryContainer.Value =
                 (nint)(delegate* unmanaged<InventoryManager*, InventoryType, InventoryContainer*>)&GetRepairEquippedInventory;
-            Assert.True(localOnly ? fixture.Service.StartNpcRepairNoTeleportNoInn() : fixture.Service.StartNpcRepair());
+            if (scheduledMenderInRange)
+            {
+                fixture.VendorAddress = (nint)(&mender);
+                TargetSystem.Addresses.Instance.Value = (nint)(&nativeTargetSystem.System);
+                TargetSystem.Addresses.InteractWithObject.Value =
+                    (nint)(delegate* unmanaged<TargetSystem*, NativeGameObject*, byte, ulong>)&ReceiveMenderInteraction;
+            }
+            Assert.True(localOnly
+                ? fixture.Service.StartNpcRepairNoTeleportNoInn()
+                : fixture.Service.StartNpcRepair(scheduled: scheduledMenderInRange));
             var start = Get(fixture.Service, "startedAtUtc");
             for (var attempt = 0; attempt < 3; attempt++)
             {
                 Assert.DoesNotContain(fixture.Commands, command => command.StartsWith("/li "));
-                Set(fixture.Service, "lastMovementProgressUtc", DateTime.UtcNow.AddSeconds(-4));
+                Set(fixture.Service, scheduledMenderInRange ? "lastInteractUtc" : "lastMovementProgressUtc", DateTime.UtcNow.AddSeconds(-4));
+                if (scheduledMenderInRange)
+                {
+                    Assert.Equal(attempt + 1, Get(fixture.Service, "scheduledRepairInteractionAttempts"));
+                    Assert.Equal(unverifiedConfirmation ? 0 : attempt + 1, nativeTargetSystem.Calls);
+                }
                 fixture.Service.Update();
-                if (attempt < 2) fixture.Service.Update();
+                if (attempt < 2 && !scheduledMenderInRange) fixture.Service.Update();
             }
             Assert.True(fixture.Service.IsRunning, fixture.Service.LastFailureMessage);
             if (localOnly)
@@ -1588,6 +1653,11 @@ public sealed class StartingCityInnRepairRegressionTests
             Assert.Equal(start, Get(fixture.Service, "startedAtUtc"));
             Assert.Equal("/li Synthetic inn shard", Assert.Single(fixture.Commands, command => command.StartsWith("/li ")));
             Assert.Equal("/vnav stop", fixture.Commands[^2]);
+            if (scheduledMenderInRange)
+            {
+                Assert.Equal(unverifiedConfirmation ? 0 : 3, nativeTargetSystem.Calls);
+                Assert.Equal(unverifiedConfirmation ? "confirmation" : null, fixture.BlockingUi);
+            }
             var route = Get(fixture.Service, "activeNpcRepairFieldRoute")!;
             Assert.Equal(52u, route.GetType().GetProperty("AetheryteId")!.GetValue(route));
             var now = DateTime.UtcNow;
@@ -1604,10 +1674,20 @@ public sealed class StartingCityInnRepairRegressionTests
             Invoke(fixture.Service, "UpdateNpcRepairFieldTeleport", now.AddSeconds(3), route);
             Invoke(fixture.Service, "UpdateNpcRepairFieldTeleport", now.AddSeconds(5), route);
             Assert.Equal("AwaitingRepairNpc", Get(fixture.Service, "npcRepairTravelStage")!.ToString());
+            fixture.BlockingUi = null;
+            if (scheduledMenderInRange)
+                fixture.VendorAddress = (nint)(&fallbackMender);
+            var interactionsBeforeArrival = nativeTargetSystem.Calls;
             fixture.Service.Update();
-            if (sameTerritory)
+            if (sameTerritory || scheduledMenderInRange)
             {
                 Assert.True(fixture.Service.IsRunning);
+                if (scheduledMenderInRange)
+                {
+                    Assert.Equal(interactionsBeforeArrival + 1, nativeTargetSystem.Calls);
+                    Assert.Equal(101u, nativeTargetSystem.LastNpc);
+                    Assert.Equal(1, Get(fixture.Service, "scheduledRepairInteractionAttempts"));
+                }
                 item.Condition = 30000;
                 fixture.Service.Update();
                 Assert.False(fixture.Service.IsRunning);
@@ -1631,7 +1711,25 @@ public sealed class StartingCityInnRepairRegressionTests
             property.SetValue(null, previousList);
             InventoryManager.Addresses.Instance.Value = previousManager;
             InventoryManager.Addresses.GetInventoryContainer.Value = previousContainer;
+            TargetSystem.Addresses.Instance.Value = previousTargetSystem;
+            TargetSystem.Addresses.InteractWithObject.Value = previousInteract;
         }
+    }
+
+    private unsafe struct RepairTargetSystem
+    {
+        public TargetSystem System;
+        public int Calls;
+        public uint LastNpc;
+    }
+
+    [UnmanagedCallersOnly]
+    private static unsafe ulong ReceiveMenderInteraction(TargetSystem* targetSystem, NativeGameObject* npc, byte checkLineOfSight)
+    {
+        var fixture = (RepairTargetSystem*)targetSystem;
+        fixture->Calls++;
+        fixture->LastNpc = npc->EntityId;
+        return 0;
     }
 
     [Theory]
@@ -3183,6 +3281,7 @@ public sealed class StartingCityInnRepairRegressionTests
         public List<string> Commands { get; } = [];
         public UtilityAutomationService Service { get; }
         public Vector3 VendorPosition { get; set; } = Vector3.UnitX;
+        public nint VendorAddress { get; set; }
         public Vector3 PlayerPosition { get; set; }
         public ulong CharacterId { get; set; } = 1;
         public bool LoggedIn { get; set; } = true;
@@ -3265,7 +3364,7 @@ public sealed class StartingCityInnRepairRegressionTests
             var npc = Fake<IGameObject>((method, _) => method.Name switch
             {
                 "get_BaseId" => 10u, "get_GameObjectId" => 100UL, "get_ObjectKind" => ObjectKind.EventNpc,
-                "get_IsTargetable" => true, "get_Position" => VendorPosition,
+                "get_IsTargetable" => true, "get_Position" => VendorPosition, "get_Address" => VendorAddress,
                 "get_Name" => new SeString(new TextPayload("Synthetic sale vendor")), _ => Default(method.ReturnType),
             });
             var crystal = Fake<IGameObject>((method, _) => method.Name switch

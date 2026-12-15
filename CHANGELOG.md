@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-15 - 2.1.0.9 - Scheduled NPC repair
+
+- **Fixed scheduled NPC repair stalling at a mender.** ADS clears verified repair dialogs and tries an unlocked field mender after three unsuccessful attempts.
+
 ## 2026-12-14 - 2.1.0.8 - Localized treasure passage
 
 - **Fixed the sealed-area confirmation on translated clients.** ADS reads the treasure passage prompt from the game, including on global clients using a Traditional Chinese text patch.

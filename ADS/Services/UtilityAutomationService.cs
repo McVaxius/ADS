@@ -303,6 +303,7 @@ public sealed unsafe class UtilityAutomationService
     private DateTime lastMovementProgressUtc = DateTime.MinValue;
     private Vector3 lastMovementProgressPosition;
     private int npcRepairApproachStalls;
+    private int scheduledRepairInteractionAttempts;
     private bool npcRepairStallFallback;
     private DateTime lastInteractUtc = DateTime.MinValue;
     private DateTime lastMenuSelectionUtc = DateTime.MinValue;
@@ -2067,6 +2068,13 @@ public sealed unsafe class UtilityAutomationService
         }
 
         var now = DateTime.UtcNow;
+        if (npcRepairStallFallback && npcRepairTravelStage != NpcRepairTravelStage.None)
+        {
+            if (PrepareForUiWork("field repair travel", allowDismount: false))
+                UpdateNpcRepairTravel(now);
+            return;
+        }
+
         if (!npcSaleRequest && (scheduledNpcRepair ? HasUnownedNpcSaleUi()
                 : shopRuntime.IsAnyShopVisible || shopRuntime.IsSelectionMenuVisible
                     || GameInteractionHelper.IsAddonVisible("Repair") || GameInteractionHelper.IsAddonVisible("SelectYesno"))
@@ -2133,7 +2141,8 @@ public sealed unsafe class UtilityAutomationService
         }
 
         if (GameInteractionHelper.IsAddonVisible("Repair")
-            || GameInteractionHelper.IsAddonVisible("SelectYesno"))
+            || GameInteractionHelper.IsAddonVisible("SelectYesno")
+            || (scheduledNpcRepair && repairSubmissionSent))
         {
             UpdateNpcRepairWindow(now);
             return;
@@ -2215,16 +2224,16 @@ public sealed unsafe class UtilityAutomationService
         if (TryHandleRepairConfirm(now, $"Confirming NPC repair with {targetNpcName}.", confirmation))
             return;
 
-        if (repairAddon == null)
-        {
-            repairWindowSeenUtc = DateTime.MinValue;
-            StatusMessage = $"Waiting for repair window from {targetNpcName}.";
-            return;
-        }
-
-        NoteRepairWindowSeen(now);
         if (!repairSubmissionSent)
         {
+            if (repairAddon == null)
+            {
+                repairWindowSeenUtc = DateTime.MinValue;
+                StatusMessage = $"Waiting for repair window from {targetNpcName}.";
+                return;
+            }
+
+            NoteRepairWindowSeen(now);
             if (now - repairWindowSeenUtc < UiSettleCooldown)
             {
                 StatusMessage = $"Waiting for the repair window from {targetNpcName} to populate.";
@@ -2233,8 +2242,7 @@ public sealed unsafe class UtilityAutomationService
 
             if (!IsRepairAllEnabled(repairAddon))
             {
-                CloseRepairAddons();
-                Fail($"NPC repair with {targetNpcName} could not repair equipped gear: Repair All is unavailable and full durability was not verified.");
+                FinishNpcRepairAttempt(now, $"NPC repair with {targetNpcName} could not repair equipped gear: Repair All is unavailable and full durability was not verified.");
                 return;
             }
 
@@ -2242,8 +2250,7 @@ public sealed unsafe class UtilityAutomationService
             {
                 if (!TryClickRepairAll(repairAddon))
                 {
-                    CloseRepairAddons();
-                    Fail($"NPC repair with {targetNpcName} could not dispatch its registered Repair All button.");
+                    FinishNpcRepairAttempt(now, $"NPC repair with {targetNpcName} could not dispatch its registered Repair All button.");
                     return;
                 }
                 repairSubmissionSent = true;
@@ -2263,8 +2270,26 @@ public sealed unsafe class UtilityAutomationService
             return;
         }
 
+        FinishNpcRepairAttempt(now, $"NPC repair with {targetNpcName} did not verify fully repaired equipped gear after its submission settled.");
+    }
+
+    private void FinishNpcRepairAttempt(DateTime now, string failure)
+    {
         CloseRepairAddons();
-        Fail($"NPC repair with {targetNpcName} did not verify fully repaired equipped gear after its submission settled.");
+        if (!scheduledNpcRepair)
+        {
+            Fail(failure);
+            return;
+        }
+
+        CloseOwnedNpcRepairMenus();
+        npcRepairUiCharacter = 0;
+        repairWindowSeenUtc = DateTime.MinValue;
+        lastMenuSelectionUtc = DateTime.MinValue;
+        lastInteractUtc = now;
+        ResetRepairSubmission();
+        StatusMessage = failure;
+        log.Warning($"[ADS][Utility] {failure}");
     }
 
     private void UpdateExtractMateria()
@@ -2690,6 +2715,12 @@ public sealed unsafe class UtilityAutomationService
             return;
         }
 
+        if (scheduledNpcRepair && lastMenuSelectionUtc != DateTime.MinValue)
+        {
+            FinishNpcRepairAttempt(now, $"The repair menu from {targetNpcName} did not open the repair window.");
+            return;
+        }
+
         var options = new ShopRuntimeMenuOption[selector->OptionsCount];
         for (var index = 0; index < options.Length; index++)
         {
@@ -2823,8 +2854,7 @@ public sealed unsafe class UtilityAutomationService
         {
             if (activeTask == UtilityTask.NpcRepair && now - lastRepairConfirmClickUtc >= RepairConfirmRetryCooldown)
             {
-                CloseRepairAddons();
-                Fail($"NPC repair confirmation did not close after {RepairConfirmMaxAttempts} attempts; full equipped durability was not verified.");
+                FinishNpcRepairAttempt(now, $"NPC repair confirmation did not close after {RepairConfirmMaxAttempts} attempts; full equipped durability was not verified.");
                 return true;
             }
             StatusMessage = $"{statusMessage} Waiting for the confirmation dialog to close.";
@@ -2852,8 +2882,10 @@ public sealed unsafe class UtilityAutomationService
             return true;
         }
 
-        StatusMessage = $"{statusMessage} Yes click failed; retrying confirmation after cooldown ({repairConfirmClickAttempts}/{RepairConfirmMaxAttempts} sent).";
-        log.Warning("[ADS] Repair SelectYesno was visible, but the Yes click failed; ADS will retry after cooldown without consuming a repair-confirm attempt.");
+        if (scheduledNpcRepair)
+            repairConfirmClickAttempts++;
+        StatusMessage = $"{statusMessage} Yes click failed; retrying confirmation after cooldown.";
+        log.Warning("[ADS] Repair SelectYesno was visible, but the Yes click failed; ADS will recheck after cooldown.");
         return true;
     }
 
@@ -2918,6 +2950,9 @@ public sealed unsafe class UtilityAutomationService
         targetNpcName = targetNpc.Name;
         targetNpcRepairIndex = targetNpc.RepairIndex;
         npcRepairUiCharacter = 0;
+        scheduledRepairInteractionAttempts = 0;
+        repairWindowSeenUtc = DateTime.MinValue;
+        lastMenuSelectionUtc = DateTime.MinValue;
         ResetRepairSubmission();
         if (npcSaleRequest)
             startedAtUtc = DateTime.UtcNow;
@@ -3987,8 +4022,9 @@ public sealed unsafe class UtilityAutomationService
             return;
         }
 
+        if (!TryBeginNpcRepairInteraction(DateTime.UtcNow))
+            return;
         npcRepairUiCharacter = 0;
-        lastInteractUtc = DateTime.UtcNow;
         if (GameInteractionHelper.TryInteractWithObject(targetManager, npc, log))
         {
             npcRepairUiCharacter = Plugin.PlayerState.ContentId;
@@ -4000,26 +4036,55 @@ public sealed unsafe class UtilityAutomationService
     private void WaitForScheduledNpcRepairUi(DateTime now)
     {
         StatusMessage = "Waiting for existing NPC windows to close before repair.";
-        if (shopRuntime.HasUnexpectedConfirmation || now - lastInteractUtc < InteractRetryCooldown)
+        if (now - lastInteractUtc < InteractRetryCooldown || !TryBeginNpcRepairInteraction(now))
             return;
 
-        if (IsNpcRepairWindowForTarget())
-        {
-            lastInteractUtc = now;
-            GameInteractionHelper.TryCloseAddon("Repair", log);
+        var repair = GetVisibleAddon<AtkUnitBase>("Repair");
+        var confirmation = GetVisibleAddon<AtkUnitBase>("SelectYesno");
+        if ((repair != null || confirmation != null)
+            && TryCloseBlockingNpcRepairUi(AgentRepair.Instance(), repair, confirmation))
             return;
-        }
 
-        if (!shopRuntime.IsSelectionMenuVisible)
+        if (shopRuntime.HasUnexpectedConfirmation || !shopRuntime.IsSelectionMenuVisible)
             return;
         var selector = EventHandlerSelector.Instance();
         var npc = selector == null ? null : selector->Target;
         if (npc == null || !MatchesRepairTarget((ulong)npc->GetGameObjectId(), npc->BaseId))
             return;
 
-        lastInteractUtc = now;
         if (!GameInteractionHelper.TryCloseAddon("SelectString", log))
             GameInteractionHelper.TryCloseAddon("SelectIconString", log);
+    }
+
+    private bool TryBeginNpcRepairInteraction(DateTime now)
+    {
+        if (scheduledNpcRepair && scheduledRepairInteractionAttempts >= RepairApproachStallLimit)
+        {
+            StopMovementIfNpcRepair();
+            StartNpcRepairStallFallback($"NPC repair with {targetNpcName} made no progress after {RepairApproachStallLimit} attempts");
+            return false;
+        }
+
+        lastInteractUtc = now;
+        if (scheduledNpcRepair)
+        {
+            scheduledRepairInteractionAttempts++;
+            log.Information($"[ADS][Utility] Scheduled NPC repair attempt {scheduledRepairInteractionAttempts}/{RepairApproachStallLimit} with {targetNpcName}.");
+        }
+        return true;
+    }
+
+    internal bool TryCloseBlockingNpcRepairUi(AgentRepair* agent, AtkUnitBase* repair, AtkUnitBase* confirmation)
+    {
+        if (!IsNpcRepairUiForTarget(agent, repair, confirmation))
+            return false;
+
+        // Close the confirmation first. The next update can recheck the repair window.
+        if (confirmation != null)
+            confirmation->Close(true);
+        else
+            repair->Close(true);
+        return true;
     }
 
     private bool OwnsNpcRepairInteraction()
@@ -4035,22 +4100,26 @@ public sealed unsafe class UtilityAutomationService
             && targetNpcGameObjectId == npcId && targetNpcBaseId == npcBaseId;
 
     private bool OwnsNpcRepairWindow()
-        => OwnsNpcRepairInteraction() && IsNpcRepairWindowForTarget();
-
-    private bool IsNpcRepairWindowForTarget()
     {
-        var repairAddon = GetVisibleAddon<AtkUnitBase>("Repair");
-        var agent = AgentRepair.Instance();
-        if (repairAddon == null || agent == null || agent->AddonId != repairAddon->Id
-            || agent->IsSelfRepairOpen || agent->UseSelfRepair || agent->NpcRepairCallback == null)
+        if (!OwnsNpcRepairInteraction())
             return false;
+        var repair = GetVisibleAddon<AtkUnitBase>("Repair");
         var confirmation = GetVisibleAddon<AtkUnitBase>("SelectYesno");
-        if (confirmation != null && agent->DialogAddonId != confirmation->Id)
+        return (repair != null || confirmation != null)
+            && IsNpcRepairUiForTarget(AgentRepair.Instance(), repair, confirmation);
+    }
+
+    private bool IsNpcRepairUiForTarget(AgentRepair* agent, AtkUnitBase* repair, AtkUnitBase* confirmation)
+    {
+        if ((repair == null && confirmation == null) || agent == null
+            || agent->IsSelfRepairOpen || agent->UseSelfRepair || agent->NpcRepairCallback == null
+            || (repair != null && (repair->Id == 0 || repair->Id != agent->AddonId))
+            || (confirmation != null && (confirmation->Id == 0 || confirmation->Id != agent->DialogAddonId)))
             return false;
         var handler = agent->NpcRepairCallback->EventHandler;
         if (handler == null || handler->Info.EventId.Id != RepairShopEventId)
             return false;
-        var npc = handler == null ? null : handler->EventGameObject;
+        var npc = handler->EventGameObject;
         return npc != null && MatchesRepairTarget((ulong)npc->GetGameObjectId(), npc->BaseId);
     }
 
@@ -4099,7 +4168,7 @@ public sealed unsafe class UtilityAutomationService
                 if (!npcSaleRequest && !UsesCityRepairRoute && activeNpcRepairMode != NpcRepairMode.NoTeleportNoInn
                     && npcRepairTravelStage == NpcRepairTravelStage.None && ++npcRepairApproachStalls >= RepairApproachStallLimit)
                 {
-                    StartNpcRepairStallFallback(label);
+                    StartNpcRepairStallFallback($"NPC repair stalled on the way to {label}");
                     return;
                 }
                 log.Warning($"[ADS][Utility] No movement for 3 seconds toward {label}; cancelled navigation and will retry from the current position.");
@@ -4142,11 +4211,11 @@ public sealed unsafe class UtilityAutomationService
         log.Information($"[ADS][Utility] {(initial ? "Starting" : "Refreshing")} movement toward {label}.");
     }
 
-    private void StartNpcRepairStallFallback(string npcName)
+    private void StartNpcRepairStallFallback(string failure)
     {
         if (npcRepairStallFallback)
         {
-            Fail($"NPC repair fallback stalled on the way to {npcName}.");
+            Fail($"NPC repair fallback stalled: {failure}.");
             return;
         }
 
@@ -4155,20 +4224,21 @@ public sealed unsafe class UtilityAutomationService
         if ((activeNpcRepairMode == NpcRepairMode.NoInn && !CanStartNpcRepairNoInnHere())
             || !IsLifestreamLoaded() || !TryResolveFieldRepairRoute(out var route))
         {
-            Fail($"NPC repair stalled on the way to {npcName}; no field repair fallback was available.");
+            Fail($"{failure}; no field repair fallback was available.");
             return;
         }
 
         if (!TrySendNpcRepairFieldTeleport(route))
         {
-            Fail($"NPC repair stalled on the way to {npcName}; could not travel to {route.AetheryteName}.");
+            Fail($"{failure}; could not travel to {route.AetheryteName}.");
             return;
         }
 
         activeNpcRepairFieldRoute = route;
         ResetRepairSubmission();
-        SetNpcRepairTravelStage(NpcRepairTravelStage.TeleportingToFieldAetheryte,
-            $"Movement toward {npcName} stalled; trying {route.AetheryteName} for NPC repair.");
+        var status = $"{failure}; trying {route.AetheryteName} for NPC repair.";
+        log.Warning($"[ADS][Utility] {status}");
+        SetNpcRepairTravelStage(NpcRepairTravelStage.TeleportingToFieldAetheryte, status);
     }
 
     private void StopMovementIfNpcRepair()
@@ -4777,7 +4847,7 @@ public sealed unsafe class UtilityAutomationService
         npcSaleBusyObserved = false;
         npcSaleOwnsMovement = false;
         npcSaleCharacter = 0;
-        if (activeTask == UtilityTask.NpcRepair && activeNpcRepairMode == NpcRepairMode.YesInn)
+        if (activeTask == UtilityTask.NpcRepair && (scheduledNpcRepair || activeNpcRepairMode == NpcRepairMode.YesInn))
         {
             CloseRepairAddons();
             CloseOwnedNpcRepairMenus();
@@ -4799,6 +4869,7 @@ public sealed unsafe class UtilityAutomationService
         lastMovementProgressUtc = DateTime.MinValue;
         lastMovementProgressPosition = default;
         npcRepairApproachStalls = 0;
+        scheduledRepairInteractionAttempts = 0;
         npcRepairStallFallback = false;
         lastInteractUtc = DateTime.MinValue;
         lastMenuSelectionUtc = DateTime.MinValue;
@@ -5002,7 +5073,9 @@ public sealed unsafe class UtilityAutomationService
     private static unsafe T* GetVisibleAddon<T>(string addonName)
         where T : unmanaged
     {
-        nint addonPtr = Plugin.GameGui.GetAddonByName(addonName, 1);
+        if (Plugin.GameGui is not { } gameGui)
+            return null;
+        nint addonPtr = gameGui.GetAddonByName(addonName, 1);
         if (addonPtr == nint.Zero)
             return null;
 
