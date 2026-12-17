@@ -140,6 +140,10 @@ public sealed partial class ExecutionService
     private const float TreasureFollowerRouteVerticalCap = 5.0f;
     private const float BossFightCombatGhostRange = 5.0f;
     private const float RequiredInteractionConsumedRelocationRange = 20.0f;
+    private static readonly TimeSpan PostTeleportBossPriorityWindow = TimeSpan.FromSeconds(30);
+    private (uint Territory, uint Duty, string Preset, Vector3 Position, DateTime At)? beforeDutyTeleport;
+    private bool observedDutyTeleportTransition;
+    private DateTime postTeleportBossPriorityUntilUtc;
     private const float TreasureDoorFollowThroughDistance = 10.0f;
     private const float TreasureDoorFollowThroughArrivalRange = 2.0f;
     private const float TreasureDoorFollowThroughStaleVerticalDelta = 20.0f;
@@ -908,6 +912,7 @@ public sealed partial class ExecutionService
 
     public void Stop(DutyContextSnapshot context, string? idleStatus = null)
     {
+        ClearDutyTeleportPriority();
         ClearRaidOwnership();
         ResetCrystalTowerRuntime(context, restoreMovement: true);
         CancelDebugReturn();
@@ -968,6 +973,7 @@ public sealed partial class ExecutionService
         string dialogAutomationStatus,
         bool sessionDebugEnabled = false)
     {
+        ObserveDutyTeleport(context, pluginEnabled);
         CancelDisabledTreasureCofferWork(context);
         RefreshCrystalTowerLifetime(context, pluginEnabled);
         if (!CanCenterInDragonsNeck(context, pluginEnabled))
@@ -1289,6 +1295,59 @@ public sealed partial class ExecutionService
         }
 
         log?.Warning($"[ADS][DebugRule] Failed to send the one-shot debug command for active rule {identity}; this activation will not retry.");
+    }
+
+    private void ObserveDutyTeleport(DutyContextSnapshot context, bool pluginEnabled)
+    {
+        if (!pluginEnabled || !context.IsLoggedIn || !IsActiveOwnedDutyMode()
+            || !objectPriorityRuleService.HoldStartupRotation || objectTable.LocalPlayer is { IsDead: true })
+        {
+            ClearDutyTeleportPriority();
+            return;
+        }
+
+        if (context.IsUnsafeTransition)
+        {
+            observedDutyTeleportTransition |= beforeDutyTeleport.HasValue;
+            postTeleportBossPriorityUntilUtc = DateTime.MinValue;
+            return;
+        }
+
+        if (context.IsCutscene)
+            return;
+
+        if (!context.InInstancedDuty || context.TerritoryTypeId == 0 || context.ContentFinderConditionId == 0)
+        {
+            ClearDutyTeleportPriority();
+            return;
+        }
+
+        if (objectTable.LocalPlayer is not { } player)
+            return;
+
+        var preset = objectPriorityRuleService.ActivePresetName;
+        if (beforeDutyTeleport is { } from && (from.Territory != context.TerritoryTypeId
+            || from.Duty != context.ContentFinderConditionId || !StringComparer.OrdinalIgnoreCase.Equals(from.Preset, preset)))
+            ClearDutyTeleportPriority();
+
+        var now = TimerUtcNow;
+        if (beforeDutyTeleport is { } origin && IsDutyTeleportDisplacement(origin.Position, player.Position,
+                now - origin.At, observedDutyTeleportTransition, context.InCombat, context.Jumping || context.Jumping61))
+            postTeleportBossPriorityUntilUtc = now + PostTeleportBossPriorityWindow;
+
+        beforeDutyTeleport = (context.TerritoryTypeId, context.ContentFinderConditionId, preset, player.Position, now);
+        observedDutyTeleportTransition = false;
+    }
+
+    internal static bool IsDutyTeleportDisplacement(Vector3 from, Vector3 to, TimeSpan elapsed, bool sawTransition, bool inCombat, bool jumping)
+        => Vector3.Distance(from, to) >= RequiredInteractionConsumedRelocationRange
+            && (sawTransition || !inCombat && !jumping && elapsed > TimeSpan.Zero && elapsed <= TimeSpan.FromMilliseconds(250));
+
+    private void ClearDutyTeleportPriority()
+    {
+        beforeDutyTeleport = null;
+        observedDutyTeleportTransition = false;
+        postTeleportBossPriorityUntilUtc = DateTime.MinValue;
     }
 
     private void UpdateOwnedPhase(DutyContextSnapshot context, PlannerSnapshot planner, ObservationSnapshot observation, string prefix)
@@ -4701,6 +4760,26 @@ public sealed partial class ExecutionService
                 ExecutionPhase.AttemptingInteractableObjective,
                 $"{prefix} Interaction is active for {pendingInteractable.Name}; ADS is retaining the pending target without retrying or replanning.");
             return true;
+        }
+
+        if (pendingInteractable.Classification == InteractableClass.Required
+            && planner.ObjectiveKind == PlannerObjectiveKind.BossFightMonster
+            && TimerUtcNow < postTeleportBossPriorityUntilUtc
+            && ResolveObservedMonster(planner, observation) is { } boss
+            && objectTable.LocalPlayer is { } player)
+        {
+            var interactable = pendingLiveInteractable ?? pendingInteractable;
+            var bossPriority = objectPriorityRuleService.GetEffectiveBattleNpcPriority(context, boss,
+                Vector3.Distance(player.Position, boss.Position), MathF.Abs(player.Position.Y - boss.Position.Y));
+            var interactablePriority = objectPriorityRuleService.GetEffectivePriority(context, interactable,
+                Vector3.Distance(player.Position, interactable.Position), MathF.Abs(player.Position.Y - interactable.Position.Y));
+            if (bossPriority < interactablePriority)
+            {
+                log?.Information($"[ADS] After teleport, {boss.Name} ({bossPriority}) preempted {interactable.Name} ({interactablePriority}).");
+                ClearInteractableCommitment();
+                postTeleportBossPriorityUntilUtc = DateTime.MinValue;
+                return false;
+            }
         }
 
         var isTreasureFollowerLootFollowThrough = pendingTreasureFollowerLootFollowThrough

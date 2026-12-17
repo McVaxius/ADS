@@ -320,6 +320,20 @@ public sealed class InteractionRangeTests
     }
 
     [Theory]
+    [InlineData(20, 1500, true, false, false, true)]
+    [InlineData(20, 50, false, false, false, true)]
+    [InlineData(20, 50, false, true, false, false)]
+    [InlineData(20, 50, false, false, true, false)]
+    [InlineData(20, 500, false, false, false, false)]
+    [InlineData(2, 100, true, false, false, false)]
+    public void PostTeleportPriorityRequiresAConfirmedTransitionOrAnAbruptOutOfCombatRelocation(
+        float distance, int milliseconds, bool transition, bool combat, bool jumping, bool expected)
+    {
+        Assert.Equal(expected, ExecutionService.IsDutyTeleportDisplacement(Vector3.Zero, new Vector3(distance, 0, 0),
+            TimeSpan.FromMilliseconds(milliseconds), transition, combat, jumping));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void CenoteMapOpenerDoesNotRouteBackToTheOtherDoorAfterPassingThrough(bool duringResultWindow)
