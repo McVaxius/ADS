@@ -22,6 +22,8 @@ namespace ADS.Services;
 
 public static class GameInteractionHelper
 {
+    internal const uint AetheryteTicketItemId = 7569;
+
     public enum SelectYesNoClickMethod
     {
         ButtonEvent,
@@ -125,6 +127,22 @@ public static class GameInteractionHelper
             ? new ReadOnlySeString(promptNode->NodeText.AsSpan().ToArray()).ToString()
             : MemoryHelper.ReadSeStringNullTerminated(new IntPtr(promptNode->NodeText.StringPtr)).TextValue?.Trim() ?? string.Empty;
         return !string.IsNullOrWhiteSpace(promptText);
+    }
+
+    internal static bool IsAetheryteTicketPrompt(string prompt, uint ticketCount, ClientLanguage language,
+        ISeStringEvaluator evaluator)
+    {
+        const uint ticketPromptRow = 102686;
+        try
+        {
+            var expected = NormalizeAddonPrompt(
+                evaluator.EvaluateFromAddon(ticketPromptRow, [AetheryteTicketItemId, ticketCount], language).ToString());
+            return expected.Length > 0 && expected == NormalizeAddonPrompt(prompt);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     internal static bool TryAcceptReturnToEntrance(IPluginLog? log)

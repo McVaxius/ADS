@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-18 - 2.1.0.11 - Aetheryte tickets during repair travel
+
+- **Fixed NPC repair travel stalling at the aetheryte ticket prompt.** ADS confirms ticket use when its repair teleport opens the prompt.
+
 ## 2026-12-17 - 2.1.0.10 - Boss priority after in-duty teleports
 
 - **Fixed boss priority after an in-duty teleport.** With **Hold automatic pulls until ADS takes over** enabled for the preset, a live higher-priority boss can interrupt a pending required-object retry after the teleport. ADS waits for active interactions and dialogs to finish before switching.

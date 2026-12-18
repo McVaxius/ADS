@@ -316,6 +316,7 @@ public sealed unsafe class UtilityAutomationService
     private NpcRepairTravelStage npcRepairTravelStage = NpcRepairTravelStage.None;
     private DateTime npcRepairTravelStageStartedUtc = DateTime.MinValue;
     private DateTime npcRepairTravelCommandUtc = DateTime.MinValue;
+    private bool npcRepairMayConfirmTeleportTicket;
     private DateTime npcRepairInnArrivalReadyUtc = DateTime.MinValue;
     private ResolvedInnRepairRoute? activeNpcRepairInnRoute;
     private ResolvedFieldRepairRoute? activeNpcRepairFieldRoute;
@@ -2033,10 +2034,13 @@ public sealed unsafe class UtilityAutomationService
             catch (Exception ex) { Fail($"NPC sale completion is unverified: {ex.Message}"); }
             return;
         }
-        if (condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51] || objectTable.LocalPlayer == null)
+        var zoning = condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51];
+        if (zoning || objectTable.LocalPlayer == null)
         {
+            if (zoning)
+                npcRepairMayConfirmTeleportTicket = false;
             if (npcRepairStallFallback && npcRepairTravelStage == NpcRepairTravelStage.TeleportingToFieldAetheryte
-                && (condition[ConditionFlag.BetweenAreas] || condition[ConditionFlag.BetweenAreas51]))
+                && zoning)
                 npcRepairFieldRouteSawLoading = true;
             npcRepairInnArrivalReadyUtc = DateTime.MinValue;
             if (lastMoveCommandUtc != DateTime.MinValue)
@@ -2044,6 +2048,14 @@ public sealed unsafe class UtilityAutomationService
             StatusMessage = "Waiting for zoning to finish before NPC repair.";
             return;
         }
+
+        var now = DateTime.UtcNow;
+        // Lifestream can stay busy until the teleport confirmation is answered.
+        if (npcRepairMayConfirmTeleportTicket
+            && npcRepairTravelStage is (NpcRepairTravelStage.TeleportingToInnAethernet or NpcRepairTravelStage.TeleportingToFieldAetheryte)
+            && now - npcRepairTravelStageStartedUtc <= NpcRepairTravelTimeout
+            && TryHandleNpcRepairTeleportTicket())
+            return;
 
         if (UsesCityRepairRoute)
         {
@@ -2062,12 +2074,11 @@ public sealed unsafe class UtilityAutomationService
             if (npcRepairTravelStage != NpcRepairTravelStage.None)
             {
                 if (PrepareForUiWork("inn repair travel", allowDismount: false))
-                    UpdateNpcRepairTravel(DateTime.UtcNow);
+                    UpdateNpcRepairTravel(now);
                 return;
             }
         }
 
-        var now = DateTime.UtcNow;
         if (npcRepairStallFallback && npcRepairTravelStage != NpcRepairTravelStage.None)
         {
             if (PrepareForUiWork("field repair travel", allowDismount: false))
@@ -3344,9 +3355,8 @@ public sealed unsafe class UtilityAutomationService
             }
         }
         var command = $"/li {route.AethernetName}";
-        npcRepairTravelCommandUtc = DateTime.UtcNow;
         npcRepairInnArrivalReadyUtc = DateTime.MinValue;
-        if (!GameInteractionHelper.TrySendChatCommand(commandManager, command, log))
+        if (!TrySendNpcRepairTravelCommand(command))
             return false;
 
         npcRepairOwnsInnTravel = UsesCityRepairRoute;
@@ -3360,17 +3370,51 @@ public sealed unsafe class UtilityAutomationService
         if (trackTravel && Plugin.PluginInterface.GetIpcSubscriber<bool>("Lifestream.IsBusy").InvokeFunc())
             return false;
         var command = $"/li {route.AetheryteName}";
-        npcRepairTravelCommandUtc = DateTime.UtcNow;
         npcRepairFieldRouteStartTerritoryId = clientState.TerritoryType;
         npcRepairFieldRouteSawLoading = false;
         npcRepairInnArrivalReadyUtc = DateTime.MinValue;
         lastNpcRepairFieldRouteWaitLogUtc = DateTime.MinValue;
-        if (!GameInteractionHelper.TrySendChatCommand(commandManager, command, log))
+        if (!TrySendNpcRepairTravelCommand(command))
             return false;
 
         if (trackTravel)
             npcRepairOwnsInnTravel = true;
         log.Information($"[ADS][Utility] Sent {command} for field repair route {FormatFieldRepairRoute(route)}.");
+        return true;
+    }
+
+    private bool TrySendNpcRepairTravelCommand(string command)
+    {
+        npcRepairMayConfirmTeleportTicket = false;
+        var canConfirmTicket = !npcSaleRequest && GetVisibleAddon<AddonSelectYesno>("SelectYesno") == null;
+        npcRepairTravelCommandUtc = DateTime.UtcNow;
+        if (!GameInteractionHelper.TrySendChatCommand(commandManager, command, log))
+            return false;
+
+        npcRepairMayConfirmTeleportTicket = canConfirmTicket;
+        return true;
+    }
+
+    private bool TryHandleNpcRepairTeleportTicket()
+    {
+        var confirmation = GetVisibleAddon<AddonSelectYesno>("SelectYesno");
+        if (confirmation == null)
+            return false;
+        if (!confirmation->AtkUnitBase.IsReady)
+            return true;
+
+        var inventory = InventoryManager.Instance();
+        var ticketCount = inventory == null ? 0 : inventory->GetInventoryItemCount(GameInteractionHelper.AetheryteTicketItemId);
+        if (ticketCount <= 0
+            || !GameInteractionHelper.TryGetSelectYesNoPromptText(confirmation, out var prompt, preserveVisibleSpacing: true)
+            || !GameInteractionHelper.IsAetheryteTicketPrompt(prompt, (uint)ticketCount, clientState.ClientLanguage, Plugin.SeStringEvaluator))
+            return false;
+
+        if (GameInteractionHelper.ClickYesIfVisible(log))
+        {
+            npcRepairMayConfirmTeleportTicket = false;
+            StatusMessage = "Confirmed aetheryte ticket use for NPC repair travel.";
+        }
         return true;
     }
 
@@ -3822,6 +3866,7 @@ public sealed unsafe class UtilityAutomationService
         npcRepairTravelStage = NpcRepairTravelStage.None;
         npcRepairTravelStageStartedUtc = DateTime.MinValue;
         npcRepairTravelCommandUtc = DateTime.MinValue;
+        npcRepairMayConfirmTeleportTicket = false;
         npcRepairInnArrivalReadyUtc = DateTime.MinValue;
         activeNpcRepairInnRoute = null;
         activeNpcRepairFieldRoute = null;

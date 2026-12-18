@@ -18,6 +18,27 @@ namespace ADS.Tests;
 public sealed class DutyLeaveRespawnTests
 {
     [Fact]
+    public void AetheryteTicketPromptMatchesOnlyTheEvaluatedGameText()
+    {
+        const ClientLanguage language = ClientLanguage.French;
+        const string prompt = "Utiliser un billet de téléportation ?";
+        var evaluator = new ReturnEvaluator(language, prompt)
+        {
+            EvaluateAddon = (row, parameters) =>
+            {
+                Assert.Equal(102686u, row);
+                Assert.Equal(new uint[] { 7569, 42 }, parameters.Select(parameter => parameter.UIntValue));
+                return prompt;
+            },
+        };
+
+        Assert.True(GameInteractionHelper.IsAetheryteTicketPrompt("Utiliser un billet\r\nde téléportation\u00a0?", 42, language, evaluator));
+        Assert.False(GameInteractionHelper.IsAetheryteTicketPrompt("Réparer tout l'équipement ?", 42, language, evaluator));
+        evaluator.Throw = true;
+        Assert.False(GameInteractionHelper.IsAetheryteTicketPrompt(prompt, 42, language, evaluator));
+    }
+
+    [Fact]
     public void ExplicitCompletedDutyLeaveOpensReturnOnceAndAcceptsTheTamTaraPrompt()
     {
         using var tempDirectory = new TempDirectory();
@@ -1286,6 +1307,7 @@ public sealed class DutyLeaveRespawnTests
     {
         internal string Destination = "Test Duty";
         internal bool Throw;
+        internal Func<uint, SeStringParameter[], string>? EvaluateAddon;
         internal string Prompt => Build(macro.Replace("<string(gstr56)>", Destination)).ToString();
         private static ReadOnlySeString Build(string value) => new SeStringBuilder().AppendMacroString(value).ToReadOnlySeString();
         private ReadOnlySeString Result(string value, ClientLanguage? language)
@@ -1295,7 +1317,8 @@ public sealed class DutyLeaveRespawnTests
             return Build(value);
         }
         public ReadOnlySeString EvaluateFromAddon(uint row, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
-            => Result(macro.Replace("<string(gstr56)>", Destination), language);
+            => Result(EvaluateAddon?.Invoke(row, localParameters.ToArray())
+                ?? macro.Replace("<string(gstr56)>", Destination), language);
         public ReadOnlySeString EvaluateMacroString(string macroString, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null)
             => Result(Destination, language);
         public ReadOnlySeString Evaluate(ReadOnlySeString str, Span<SeStringParameter> localParameters = default, ClientLanguage? language = null) => throw new NotSupportedException();
