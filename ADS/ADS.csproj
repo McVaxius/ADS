@@ -6,9 +6,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>2.1.0.11</Version>
-    <FileVersion>2.1.0.11</FileVersion>
-    <AssemblyVersion>2.1.0.11</AssemblyVersion>
+    <Version>2.2.0.0</Version>
+    <FileVersion>2.2.0.0</FileVersion>
+    <AssemblyVersion>2.2.0.0</AssemblyVersion>
     <PackageLicenseExpression>AGPL-3.0-or-later</PackageLicenseExpression>
     <IsPackable>false</IsPackable>
     <RootNamespace>ADS</RootNamespace>
@@ -22,6 +22,7 @@
     <EmbeddedResource Include="images\icon.png" LogicalName="ADS.images.icon.png" />
     <None Include="Tools\hldbg_tex_export.py" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Resources\shop-npc-placements.json" />
+    <EmbeddedResource Include="DEFAULT_NPC\*_rule_objects.json" LogicalName="DEFAULT_NPC/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

@@ -1,8 +1,10 @@
 using System.Reflection;
+using System.Numerics;
 using System.Text.Json;
 using ADS.Models;
 using ADS.Services;
 using ADS.Windows;
+using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Plugin.Services;
 
 namespace ADS.Tests;
@@ -14,6 +16,58 @@ public sealed class ObjectRuleShardStoreTests
         RemoteJsonUpdateServiceTests.Duty(2, 1037, "the Tam-Tara Deepcroft"),
         RemoteJsonUpdateServiceTests.Duty(1, 1039, "the Thousand Maws of Toto-Rak"),
     ];
+
+    [Fact]
+    public void PraetoriumNpcShardOnlyReplacesDefaultForAnNpcParty()
+    {
+        using var directory = new TempDirectory();
+        var catalog = Catalog.Append(RemoteJsonUpdateServiceTests.Duty(16, 1044, "the Praetorium")).ToArray();
+        WriteLegacyDefault(directory.Path, Rule(0, "global"), Rule(1044, "regular"), Rule(1037, "other duty"));
+        var log = DispatchProxy.Create<IPluginLog, AllianceRuleScopeTests.NoOpProxy>();
+        var service = new ObjectPriorityRuleService(log, new CrystalTowerWaveTests.MaplessData(), directory.Path,
+            catalog, null, null, null);
+        var npcParty = TestDutyContextFactory.Create(territoryId: 1044, cfcId: 16, hasNpcParty: true,
+            mapId: 101, dutyName: "the Praetorium");
+        var humanParty = TestDutyContextFactory.Create(territoryId: 1044, cfcId: 16, mapId: 101, dutyName: "the Praetorium");
+
+        Assert.Contains(service.GetRuntimeRules(humanParty), rule => rule.ObjectName == "regular");
+        Assert.Contains(service.GetRuntimeRules(npcParty), rule => rule.ObjectName == "global");
+        Assert.DoesNotContain(service.GetRuntimeRules(npcParty), rule => rule.ObjectName == "regular");
+        Assert.Equal(4, service.GetRuntimeRules(npcParty).Count(rule => rule.Classification == "XYZ"
+            && rule.WorldCoordinates is "157.7,186,-5.79" or "195.75,185.999,-7.76" or "153.6,155.54,-55.27" or "225,67.5,70.3"));
+        Assert.Same(service.Current.Rules, service.GetRuntimeRules(TestDutyContextFactory.Create(territoryId: 1037, hasNpcParty: true)));
+
+        Assert.True(service.SaveManifest("Personal", new ObjectPriorityRuleManifest { Rules = [Rule(1044, "custom")] }));
+        Assert.Same(service.Current.Rules, service.GetRuntimeRules(npcParty));
+        Assert.True(service.ActivatePreset(ObjectPriorityRuleService.DefaultPresetName));
+        Assert.DoesNotContain(service.GetRuntimeRules(npcParty), rule => rule.ObjectName == "regular");
+
+        var vanguard = new Vector3(200.15f, 67, 91.54f);
+        bool IgnoreVanguard(DutyContextSnapshot context, float distance) => service.ShouldIgnoreObject(
+            context, ObjectKind.BattleNpc, 0, "Magitek Vanguard H-1", vanguard, 101, distance, 0);
+        Assert.True(IgnoreVanguard(npcParty, 8.1f));
+        Assert.False(IgnoreVanguard(npcParty, 8));
+        Assert.False(IgnoreVanguard(humanParty, 8.1f));
+
+        var crescent = new Vector3(234.21f, 68.98f, 78.18f);
+        var mountedHallway = new Vector3(105.23f, 67.61f, -23.69f);
+        var castrumControl = new Vector3(159.2f, 154.2f, -64.5f);
+        Assert.False(service.ShouldSuppressOffLayerBattleNpcTruth(npcParty, 0, "Magitek Reaper", crescent));
+        Assert.False(service.ShouldSuppressOffLayerBattleNpcTruth(npcParty, 0, "Magitek Reaper", mountedHallway));
+        Assert.True(service.ShouldSuppressOffLayerBattleNpcTruth(npcParty, 0, "Magitek Reaper", castrumControl));
+
+        var downloadedPath = Directory.CreateDirectory(Path.Combine(directory.Path, ObjectRuleShardStore.NpcPresetDirectoryName)).FullName;
+        var fileName = ObjectRuleShardStore.GetTerritoryFileName(1044);
+        File.WriteAllText(Path.Combine(downloadedPath, fileName), JsonSerializer.Serialize(new ObjectPriorityRuleManifest
+        {
+            Rules = [Rule(1044, "downloaded NPC route")],
+        }));
+        ObjectRuleShardStore.WriteIndexAtomic(Path.Combine(downloadedPath, ObjectRuleShardStore.IndexFileName),
+            new ObjectPriorityRuleShardIndex { Files = [fileName] });
+        Assert.True(service.ReloadAfterManualUpdate());
+        Assert.Contains(service.GetRuntimeRules(npcParty), rule => rule.ObjectName == "downloaded NPC route");
+        Assert.Contains(service.GetRuntimeRules(humanParty), rule => rule.ObjectName == "regular");
+    }
 
     [Fact]
     public void StartupRotationOptInFollowsTheActivePresetAndStaysOutOfRuleFiles()

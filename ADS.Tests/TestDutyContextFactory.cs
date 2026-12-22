@@ -20,7 +20,10 @@ internal static class TestDutyContextFactory
         bool occupied39 = false,
         bool watchingCutscene = false,
         bool watchingCutscene78 = false,
-        uint contentTypeId = 1)
+        uint contentTypeId = 1,
+        bool hasNpcParty = false,
+        uint mapId = 1,
+        string dutyName = "Test Duty")
         => new()
         {
             PluginEnabled = pluginEnabled,
@@ -38,24 +41,25 @@ internal static class TestDutyContextFactory
             WatchingCutscene = watchingCutscene,
             WatchingCutscene78 = watchingCutscene78,
             InCombat = inCombat,
+            HasNpcParty = hasNpcParty,
             Mounted = false,
             Casting = casting,
             Occupied39 = occupied39,
             TerritoryTypeId = territoryId,
-            MapId = 1,
+            MapId = mapId,
             ContentFinderConditionId = cfcId,
             ContentTypeRowId = contentTypeId,
             Alliance = alliance,
-            CurrentDuty = category is null ? null : CreateDuty(category.Value, territoryId, cfcId),
+            CurrentDuty = category is null ? null : CreateDuty(category.Value, territoryId, cfcId, dutyName),
         };
 
-    private static DutyCatalogEntry CreateDuty(DutyCategory category, uint territoryId, uint cfcId)
+    private static DutyCatalogEntry CreateDuty(DutyCategory category, uint territoryId, uint cfcId, string dutyName)
         => new()
         {
             ContentFinderConditionId = cfcId,
             TerritoryTypeId = territoryId,
-            Name = "Test Duty",
-            EnglishName = "Test Duty",
+            Name = dutyName,
+            EnglishName = dutyName,
             ContentTypeName = "Test",
             ExpansionName = "Test",
             SupportNote = string.Empty,

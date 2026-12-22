@@ -3,6 +3,8 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using ADS.Models;
 using ADS.Services;
+using Dalamud.Game.ClientState.Objects.Enums;
+using Dalamud.Plugin.Services;
 using FrenRider.Models;
 using FrenRider.Services;
 
@@ -10,6 +12,49 @@ namespace ADS.Tests;
 
 public sealed class PhoenixDownRecoveryHoldTests
 {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DungeonRecoveryPrefersALiveShortcutOnlyAfterConfirmedReturn(bool returned)
+    {
+        using var fixture = new HyperFixatedTargetExecutionTests.Fixture(Vector3.Zero, includeObservationMemory: true);
+        var context = TestDutyContextFactory.Create();
+        var execution = fixture.Execution;
+        SetDebugReturnFrame(execution, DebugFrame(dead: true, prompt: true));
+        Assert.False(execution.RefreshDebugReturn(context, debugEnabled: false, recoverDungeon: true));
+        if (returned)
+        {
+            SetDebugReturnFrame(execution, DebugFrame(dead: true, reviving: true));
+            Assert.True(execution.RefreshDebugReturn(TestDutyContextFactory.Create(betweenAreas: true),
+                debugEnabled: false, recoverDungeon: true));
+        }
+        SetDebugReturnFrame(execution, DebugFrame());
+        Assert.Equal(returned, execution.RefreshDebugReturn(context, debugEnabled: false, recoverDungeon: true));
+        Assert.False(execution.RefreshDebugReturn(context, debugEnabled: false, recoverDungeon: true));
+        Assert.Equal(returned, execution.PreferReturnShortcut);
+
+        var rules = (ObjectPriorityRuleService)typeof(ExecutionService)
+            .GetField("objectPriorityRuleService", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(execution)!;
+        var objectTable = DispatchProxy.Create<IObjectTable, AllianceRuleScopeTests.NoOpProxy>();
+        var planner = new ObjectivePlannerService(objectTable, rules, fixture.Frontier, fixture.Memory!);
+        var shortcut = new ObservedInteractable
+        {
+            Key = "shortcut", GameObjectId = 42, DataId = 100, MapId = context.MapId,
+            ObjectKind = ObjectKind.EventObj, Name = "Shortcut", Position = new Vector3(12, 0, 0),
+            LastSeenUtc = DateTime.UtcNow, Classification = InteractableClass.Optional, GhostReason = GhostReason.SeenPreviously,
+        };
+        var observation = new ObservationSnapshot
+        {
+            LiveMonsters = [fixture.AddMonster(51, "Hostile", new Vector3(6, 0, 0)).Observed],
+            LiveFollowTargets = [], MonsterGhosts = [], InteractableGhosts = [], LiveInteractables = [shortcut],
+        };
+        planner.Update(context, observation, execution.CurrentMode, false, execution.PreferReturnShortcut);
+        Assert.Equal(returned ? PlannerObjectiveKind.OptionalInteractable : PlannerObjectiveKind.Monster,
+            planner.Current.ObjectiveKind);
+        if (returned)
+            Assert.Equal(shortcut.GameObjectId, planner.Current.TargetGameObjectId);
+    }
+
     [Theory]
     [InlineData(DebugReturnPolicy.RestartFromEntrance)]
     [InlineData(DebugReturnPolicy.Resume)]

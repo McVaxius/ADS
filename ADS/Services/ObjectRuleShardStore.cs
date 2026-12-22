@@ -8,6 +8,7 @@ internal sealed partial class ObjectRuleShardStore
 {
     public const int SchemaVersion = 1;
     public const string DirectoryName = "territories";
+    internal const string NpcPresetDirectoryName = "DEFAULT_NPC";
     public const string IndexFileName = "index.json";
     public const string GlobalFileName = "GLOBAL_rule_objects.json";
     public const string LegacyFileName = "duty-object-rules.json";
@@ -39,6 +40,37 @@ internal sealed partial class ObjectRuleShardStore
     public string IndexPath { get; }
     public string LegacyPath { get; }
     public string LegacyPresetDirectoryPath { get; }
+
+    internal bool TryLoadNpcPresets(out Dictionary<uint, ObjectPriorityRuleManifest> shards, out string status)
+    {
+        shards = [];
+        var directory = Path.Combine(configDirectory, NpcPresetDirectoryName);
+        var indexPath = Path.Combine(directory, IndexFileName);
+        status = string.Empty;
+        if (!File.Exists(indexPath))
+            return false;
+        if (!TryLoadIndex(indexPath, out var index, out status))
+            return false;
+        if (!IsNpcPresetIndex(index))
+        {
+            status = "The NPC preset index can only list territory shards.";
+            return false;
+        }
+
+        foreach (var fileName in index.Files)
+        {
+            if (!TryLoadAndValidateShard(Path.Combine(directory, fileName), fileName, out var shard, out status))
+                return false;
+            TryParseCanonicalFileName(fileName, out var territory);
+            shards.Add(territory!.Value, shard);
+        }
+
+        return true;
+    }
+
+    internal static bool IsNpcPresetIndex(ObjectPriorityRuleShardIndex index)
+        => index.InstalledPresetName is null && index.Presets is not { Count: > 0 }
+           && !index.Files.Contains(GlobalFileName, StringComparer.Ordinal);
 
     public static string GetTerritoryFileName(uint territoryTypeId)
         => territoryTypeId == 0

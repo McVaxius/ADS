@@ -40,6 +40,7 @@ public sealed class ObjectPriorityRuleService
     private DateTime nextReloadPollUtc;
     private string activePresetName = DefaultPresetName;
     private IReadOnlyList<ObjectRuleContextDescriptor> contextDescriptors = [];
+    private readonly Dictionary<uint, IReadOnlyList<ObjectPriorityRule>> npcRulesByTerritory = [];
 
     public ObjectPriorityRuleService(
         IPluginLog log,
@@ -205,6 +206,7 @@ public sealed class ObjectPriorityRuleService
 
             Current = manifest;
             contextDescriptors = shardStore.CreateContextDescriptors(activePresetName, effectiveShards);
+            LoadNpcPresets(effectiveShards);
             lastObservedPresetState = shardStore.CapturePresetState(activePresetName);
             LastLoadStatus = status;
             log.Information($"[ADS] {LastLoadStatus}");
@@ -330,6 +332,7 @@ public sealed class ObjectPriorityRuleService
         activePresetName = IsDefaultPreset(presetName) ? DefaultPresetName : SanitizePresetName(presetName);
         Current = manifest;
         contextDescriptors = shardStore.CreateContextDescriptors(activePresetName, effectiveShards);
+        LoadNpcPresets(effectiveShards);
         lastObservedPresetState = shardStore.CapturePresetState(activePresetName);
         PersistActivePreset();
         LastLoadStatus = status;
@@ -790,7 +793,7 @@ public sealed class ObjectPriorityRuleService
     }
 
     public IReadOnlyList<ObjectPriorityRule> GetMapXzDestinationRules(DutyContextSnapshot context)
-        => Current.Rules
+        => GetRuntimeRules(context)
             .Where(x => x.Enabled)
             .Where(IsMapXzDestinationRule)
             .Where(x => MatchesDutyScope(x, context, includeLayerScope: true))
@@ -801,7 +804,7 @@ public sealed class ObjectPriorityRuleService
             .ToList();
 
     public IReadOnlyList<ObjectPriorityRule> GetXyzDestinationRules(DutyContextSnapshot context)
-        => Current.Rules
+        => GetRuntimeRules(context)
             .Where(x => x.Enabled)
             .Where(IsXyzDestinationRule)
             .Where(x => MatchesDutyScope(x, context, includeLayerScope: true))
@@ -816,7 +819,7 @@ public sealed class ObjectPriorityRuleService
         Vector3 playerPosition,
         Func<string, bool> isGhosted)
         => CardinalHoldPolicy.SelectActive(
-            Current.Rules,
+            GetRuntimeRules(context),
             playerPosition,
             rule => MatchesDutyScope(rule, context, includeLayerScope: true),
             isGhosted);
@@ -1288,13 +1291,53 @@ public sealed class ObjectPriorityRuleService
         uint objectMapId,
         bool includeLayerScope = true)
     {
-        return Current.Rules
+        return GetRuntimeRules(context)
             .Where(x => x.Enabled)
             .Where(x => !IsManualDestinationRule(x) && !IsCardinalHoldRule(x))
             .Where(x => Matches(x, context, objectKind, baseId, objectName, objectPosition, objectMapId, includeLayerScope))
             .OrderByDescending(GetSpecificityScore)
             .ThenByDescending(x => !string.IsNullOrWhiteSpace(x.Alliance))
             .ThenBy(x => x.Priority);
+    }
+
+    internal IReadOnlyList<ObjectPriorityRule> GetRuntimeRules(DutyContextSnapshot context)
+        => context.HasNpcParty && IsDefaultPreset(activePresetName)
+                               && npcRulesByTerritory.TryGetValue(context.TerritoryTypeId, out var rules)
+            ? rules : Current.Rules;
+
+    private void LoadNpcPresets(IReadOnlyDictionary<string, ObjectPriorityRuleManifest> effectiveShards)
+    {
+        npcRulesByTerritory.Clear();
+        if (!IsDefaultPreset(activePresetName))
+            return;
+
+        var globalRules = effectiveShards.GetValueOrDefault(ObjectRuleShardStore.GlobalFileName)?.Rules ?? [];
+        if (shardStore.TryLoadNpcPresets(out var downloaded, out var cacheStatus))
+        {
+            foreach (var (territory, shard) in downloaded)
+                npcRulesByTerritory.Add(territory, [.. globalRules, .. shard.Rules]);
+            return;
+        }
+        if (cacheStatus.Length != 0)
+            log.Warning($"[ADS] Could not load downloaded NPC presets: {cacheStatus}");
+
+        const string resourcePrefix = $"{ObjectRuleShardStore.NpcPresetDirectoryName}/";
+        var assembly = typeof(ObjectPriorityRuleService).Assembly;
+        foreach (var resource in assembly.GetManifestResourceNames().Where(name => name.StartsWith(resourcePrefix, StringComparison.Ordinal)))
+        {
+            var fileName = resource[resourcePrefix.Length..];
+            if (!ObjectRuleShardStore.TryParseCanonicalFileName(fileName, out var territory) || territory is null)
+                continue;
+
+            using var reader = new StreamReader(assembly.GetManifestResourceStream(resource)!);
+            if (!ObjectRuleShardStore.TryValidateShardJson(reader.ReadToEnd(), fileName, dutyCatalog, out var shard, out var status))
+            {
+                log.Warning($"[ADS] {resourcePrefix}{status}");
+                continue;
+            }
+
+            npcRulesByTerritory.Add(territory.Value, [.. globalRules, .. shard.Rules]);
+        }
     }
 
     private bool MatchesDutyScope(ObjectPriorityRule rule, DutyContextSnapshot context, bool includeLayerScope)

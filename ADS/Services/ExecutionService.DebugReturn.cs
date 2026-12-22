@@ -19,12 +19,14 @@ public sealed partial class ExecutionService
     private int debugReturnLivingFrames;
 
     internal bool DebugReturnPending => debugReturnDeath.HasValue;
+    internal bool PreferReturnShortcut { get; private set; }
 
     internal void CancelDebugReturn()
     {
         debugReturnDeath = null;
         debugReturnPromptSeen = debugReturnRevivingSeen = debugReturnTransitionSeen = false;
         debugReturnLivingFrames = 0;
+        PreferReturnShortcut = false;
     }
 
     internal void ObserveDebugReturnTerritory(uint territory)
@@ -36,19 +38,26 @@ public sealed partial class ExecutionService
     // Called once at the beginning of the existing framework coordinator, before
     // holds or observations can hide the Return transition or rebuild old progress.
     // True holds progression only while confirmed Return is settling into living state.
-    internal bool RefreshDebugReturn(DutyContextSnapshot context, bool debugEnabled)
+    internal bool RefreshDebugReturn(DutyContextSnapshot context, bool debugEnabled, bool recoverDungeon = false)
     {
         if (ReadRaidState(context).Enabled)
         {
             CancelDebugReturn();
             return false;
         }
-        if (!debugEnabled || !context.PluginEnabled || !context.IsLoggedIn || !IsActiveOwnedDutyMode()
+        var useDungeonRecovery = recoverDungeon && !debugEnabled
+            && (context.CurrentDuty?.Category == DutyCategory.FourMan
+                || context.CurrentDuty is null && context.IsUnsafeTransition && debugReturnDeath.HasValue);
+        if ((!debugEnabled && !useDungeonRecovery) || !context.PluginEnabled || !context.IsLoggedIn || !IsActiveOwnedDutyMode()
             || completedDuty is not null || !context.InInstancedDuty && !context.IsUnsafeTransition && !context.IsCutscene)
         {
             CancelDebugReturn();
             return false;
         }
+
+        if (useDungeonRecovery && debugReturnDeath is null && ReadDebugReturnFrame is null
+            && objectTable.LocalPlayer is not { IsDead: true })
+            return false;
 
         var frame = ReadDebugReturnFrame?.Invoke() ?? ReadNativeDebugReturnFrame();
         if (debugReturnDeath is { } previous
@@ -62,7 +71,7 @@ public sealed partial class ExecutionService
         if (context.TerritoryTypeId == 0 || context.ContentFinderConditionId == 0)
         {
             debugReturnLivingFrames = 0;
-            return false;
+            return useDungeonRecovery && debugReturnTransitionSeen;
         }
 
         if (debugReturnDeath is null && frame.PlayerKnown && frame.Dead && frame.CharacterId != 0 && context.InInstancedDuty)
@@ -80,13 +89,20 @@ public sealed partial class ExecutionService
         }
         if (debugReturnPromptSeen && frame.ReviveStateKnown && frame.Reviving)
             debugReturnRevivingSeen = true;
-        if (debugReturnPromptSeen && debugReturnRevivingSeen && context.IsUnsafeTransition)
+        if (debugReturnPromptSeen && debugReturnRevivingSeen && context.IsUnsafeTransition && !debugReturnTransitionSeen)
+        {
             debugReturnTransitionSeen = true;
+            if (useDungeonRecovery)
+            {
+                StopMovementAssists();
+                SetPhase(ExecutionPhase.TransitionHold, "Returning to the dungeon checkpoint after death.");
+            }
+        }
 
         if (!frame.PlayerKnown || frame.CharacterId == 0 || frame.Dead || context.IsUnsafeTransition || context.IsCutscene)
         {
             debugReturnLivingFrames = 0;
-            return false;
+            return useDungeonRecovery && debugReturnTransitionSeen;
         }
         if (!debugReturnPromptSeen || !debugReturnRevivingSeen || !debugReturnTransitionSeen)
         {
@@ -98,11 +114,11 @@ public sealed partial class ExecutionService
             || context.IsInteractionOccupied || context.InCombat)
         {
             debugReturnLivingFrames = 0;
-            return false;
+            return useDungeonRecovery;
         }
         if (++debugReturnLivingFrames < 2)
         {
-            SetPhase(ExecutionPhase.TransitionHold, "Debug Return: waiting for stable living duty state.");
+            SetPhase(ExecutionPhase.TransitionHold, "Return: waiting for stable living duty state.");
             return true;
         }
 
@@ -119,6 +135,17 @@ public sealed partial class ExecutionService
         ClearTreasureFollowerPostTransitSettle("debug Return");
         unsafeTransitionNavigationStopLatched = treasureDungeonCombatStopLatched = false;
         treasureFollowerRouteTransitHoldLatched = treasureFollowerRouteTransitCutsceneSeen = false;
+        if (useDungeonRecovery)
+        {
+            observationMemoryService.Reset();
+            dungeonFrontierService.Reset();
+            PreferReturnShortcut = true;
+            const string recoveryStatus = "Returned to the dungeon checkpoint; checking for a live shortcut before resuming.";
+            SetPhase(ExecutionPhase.WaitingForTruth, recoveryStatus);
+            log?.Information($"[ADS] {recoveryStatus}");
+            return false;
+        }
+
         if (policy == DebugReturnPolicy.RestartFromEntrance)
         {
             ResetCardinalHolds("debug Return restart");

@@ -2,6 +2,11 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-21 - 2.2.0.0 - Praetorium NPC route and checkpoint recovery
+
+- **Added a bundled Praetorium route for Duty Support and Trust.** With the `DEFAULT` preset selected, ADS stops for the opening packs and clears the lower hallway and crescent in Magitek Armor. Use `/ads rules update` for later route updates.
+- **Fixed dungeon recovery after returning from death.** ADS prioritizes a visible checkpoint shortcut before resuming the route.
+
 ## 2026-12-18 - 2.1.0.11 - Aetheryte tickets during repair travel
 
 - **Fixed NPC repair travel stalling at the aetheryte ticket prompt.** ADS confirms ticket use when its repair teleport opens the prompt.

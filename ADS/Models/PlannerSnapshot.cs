@@ -11,5 +11,6 @@ public sealed class PlannerSnapshot
     public float? TargetDistance { get; init; }
     public float? TargetVerticalDelta { get; init; }
     internal ObjectPriorityRule? ActiveRule { get; init; }
+    internal bool IsCheckpointShortcut { get; init; }
     public required DateTime CapturedAtUtc { get; init; }
 }

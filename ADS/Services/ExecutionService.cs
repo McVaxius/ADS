@@ -1352,6 +1352,9 @@ public sealed partial class ExecutionService
 
     private void UpdateOwnedPhase(DutyContextSnapshot context, PlannerSnapshot planner, ObservationSnapshot observation, string prefix)
     {
+        if (!context.InCombat && !planner.IsCheckpointShortcut)
+            PreferReturnShortcut = false;
+
         if (context.IsUnsafeTransition || planner.Mode == PlannerMode.UnsafeTransition)
         {
             ObserveTreasureFollowerRouteTransit(context, "unsafe transition hold");
@@ -1621,6 +1624,7 @@ public sealed partial class ExecutionService
 
     private void UpdateUnsafeTransitionHold(DutyContextSnapshot context)
     {
+        PreferReturnShortcut = false;
         ObserveTreasureFollowerRouteTransit(context, "unsafe transition hold");
         if (pendingProgressionInteractable is not null)
         {
@@ -6484,7 +6488,8 @@ public sealed partial class ExecutionService
 
         var candidates = observation.LiveInteractables
             .Where(x => x.Name.Equals(planner.TargetName ?? string.Empty, StringComparison.OrdinalIgnoreCase)
-                && x.Classification == expectedClass.Value);
+                && x.Classification == expectedClass.Value
+                && (!planner.IsCheckpointShortcut || x.GameObjectId == planner.TargetGameObjectId));
 
         if (planner.ObjectiveKind == PlannerObjectiveKind.TreasureFollowerLoot)
             candidates = candidates.Where(x => !observationMemoryService.IsTreasureFollowerContainerChecked(x));

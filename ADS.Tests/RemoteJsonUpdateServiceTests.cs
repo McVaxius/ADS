@@ -384,6 +384,14 @@ public sealed class RemoteJsonUpdateServiceTests
             [RemoteJsonUpdateService.TreasureRoutesFileName] = "{\"SchemaVersion\":1,\"Routes\":[]}",
             [DutyBmrPolicyService.FileName] = "{\"SchemaVersion\":1,\"Duties\":[]}",
         };
+        if (changed)
+        {
+            files[RemoteJsonUpdateService.NpcPresetIndexFileName] = "{\"SchemaVersion\":1,\"Files\":[\"1037_rule_objects.json\"]}";
+            files["DEFAULT_NPC/1037_rule_objects.json"] = JsonSerializer.Serialize(new ObjectPriorityRuleManifest
+            {
+                Rules = [new ObjectPriorityRule { TerritoryTypeId = 1037, ObjectName = "downloaded NPC route" }],
+            });
+        }
         foreach (var (file, json) in files)
         {
             var path = Path.Combine(directory.Path, file);
@@ -594,9 +602,11 @@ public sealed class RemoteJsonUpdateServiceTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var file = Uri.UnescapeDataString(request.RequestUri!.AbsolutePath.Split("/ads/", 2)[1]);
+            if (!files.TryGetValue(file, out var contents))
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             return Task.FromResult(new HttpResponseMessage(failDownload ? HttpStatusCode.BadGateway : HttpStatusCode.OK)
             {
-                Content = new StringContent(files[file]),
+                Content = new StringContent(contents),
             });
         }
     }

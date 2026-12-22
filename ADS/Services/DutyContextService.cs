@@ -3,6 +3,7 @@ using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.Game.Group;
+using FFXIVClientStructs.FFXIV.Client.Game.UI;
 
 namespace ADS.Services;
 
@@ -54,13 +55,15 @@ public sealed class DutyContextService
     public unsafe void Update(bool pluginEnabled)
     {
         var gameMain = GameMain.Instance();
+        var uiState = UIState.Instance();
         Update(pluginEnabled,
             gameMain is not null ? gameMain->CurrentTerritoryTypeId : 0u,
             gameMain is not null ? gameMain->CurrentMapId : 0u,
-            gameMain is not null ? gameMain->CurrentContentFinderConditionId : 0u);
+            gameMain is not null ? gameMain->CurrentContentFinderConditionId : 0u,
+            uiState is not null && uiState->Buddy.DutyHelperInfo.HasHelpers);
     }
 
-    internal void Update(bool pluginEnabled, uint gameMainTerritoryId, uint gameMainMapId, uint contentFinderConditionId)
+    internal void Update(bool pluginEnabled, uint gameMainTerritoryId, uint gameMainMapId, uint contentFinderConditionId, bool hasDutyHelpers = false)
     {
         var territoryTypeId = gameMainTerritoryId != 0 ? gameMainTerritoryId : clientState.TerritoryType;
         var clientStateMapId = clientState.MapId;
@@ -118,6 +121,7 @@ public sealed class DutyContextService
             WatchingCutscene = watchingCutscene,
             WatchingCutscene78 = watchingCutscene78,
             InCombat = condition[ConditionFlag.InCombat],
+            HasNpcParty = isLoggedIn && (boundByDuty || boundByDuty56 || boundByDuty95) && hasDutyHelpers,
             Mounted = condition[ConditionFlag.Mounted],
             Casting = condition[ConditionFlag.Casting] || condition[ConditionFlag.Casting87],
             Occupied39 = condition[ConditionFlag.Occupied39],

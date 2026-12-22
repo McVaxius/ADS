@@ -2951,12 +2951,12 @@ public sealed class Plugin : IDalamudPlugin
                 return;
             }
 
-            if (ExecutionService.RefreshDebugReturn(DutyContextService.Current, DebugStrafeService.Enabled))
+            if (ExecutionService.RefreshDebugReturn(DutyContextService.Current, DebugStrafeService.Enabled, recoverDungeon: true))
             {
-                CameraRecoveryService.Release("debug Return settle");
+                CameraRecoveryService.Release("duty Return settle");
                 UpdateDtrBar();
                 if (frameworkHitchProfilerEnabled)
-                    RecordFrameworkSection(sectionStartedAt, "debug-return-settle", ref slowestSection, ref slowestMs);
+                    RecordFrameworkSection(sectionStartedAt, "duty-return-settle", ref slowestSection, ref slowestMs);
                 return;
             }
 
@@ -3196,7 +3196,8 @@ public sealed class Plugin : IDalamudPlugin
                 DutyContextService.Current,
                 ObservationMemoryService.Current,
                 ExecutionService.CurrentMode,
-                ExecutionService.AreTreasureCoffersEnabled(DutyContextService.Current));
+                ExecutionService.AreTreasureCoffersEnabled(DutyContextService.Current),
+                ExecutionService.PreferReturnShortcut);
             if (frameworkHitchProfilerEnabled)
                 RecordFrameworkSection(sectionStartedAt, "planner", ref slowestSection, ref slowestMs);
             if (frameworkHitchProfilerEnabled)
@@ -3317,7 +3318,7 @@ public sealed class Plugin : IDalamudPlugin
         var steps = new List<RemoteJsonReloadStep>();
         foreach (var fileName in completion.ChangedFiles)
         {
-            if (fileName.StartsWith($"{ObjectRuleShardStore.DirectoryName}/", StringComparison.Ordinal))
+            if (RemoteJsonUpdateService.IsObjectRulePath(fileName))
             {
                 if (!steps.Contains(RemoteJsonReloadStep.ObjectRules))
                     steps.Add(RemoteJsonReloadStep.ObjectRules);

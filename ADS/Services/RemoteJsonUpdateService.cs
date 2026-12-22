@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
@@ -10,6 +11,7 @@ namespace ADS.Services;
 public sealed class RemoteJsonUpdateService : IDisposable
 {
     public const string TerritoriesIndexFileName = "territories/index.json";
+    internal const string NpcPresetIndexFileName = $"{ObjectRuleShardStore.NpcPresetDirectoryName}/{ObjectRuleShardStore.IndexFileName}";
     public const string DialogRulesFileName = "dialog-yesno-rules.json";
     public const string DutyMaturityFileName = "duty-maturity.json";
     public const string TreasureRoutesFileName = TreasureDungeonData.FileName;
@@ -306,6 +308,10 @@ public sealed class RemoteJsonUpdateService : IDisposable
     private static IEnumerable<string> PackageShardFiles(ObjectPriorityRuleShardIndex index)
         => index.Files.Concat((index.Presets ?? []).SelectMany(preset => preset.Files.Select(file => $"{preset.Name}/{file}")));
 
+    internal static bool IsObjectRulePath(string path)
+        => path.StartsWith($"{ObjectRuleShardStore.DirectoryName}/", StringComparison.Ordinal)
+           || path.StartsWith($"{ObjectRuleShardStore.NpcPresetDirectoryName}/", StringComparison.Ordinal);
+
     private async Task RunUpdateAsync(string reason, bool manualUpdate, RemoteJsonOwnedDutyRestart? ownedDutyRestart)
     {
         var tempPaths = new List<string>();
@@ -343,6 +349,7 @@ public sealed class RemoteJsonUpdateService : IDisposable
             }
 
             var pendingWrites = new List<(string RelativePath, string TargetPath, string TempPath)>();
+            await StageNpcPresetsAsync(cacheBustToken, pendingWrites, tempPaths).ConfigureAwait(false);
             var collisions = new List<string>();
             var managedPresets = new List<(ObjectRulePublishedPreset Preset, ObjectPriorityRuleShardIndex Previous)>();
             var store = new ObjectRuleShardStore(configDirectory, dutyCatalog);
@@ -384,7 +391,7 @@ public sealed class RemoteJsonUpdateService : IDisposable
 
             foreach (var write in pendingWrites)
             {
-                if (write.RelativePath.StartsWith($"{ObjectRuleShardStore.DirectoryName}/", StringComparison.Ordinal))
+                if (IsObjectRulePath(write.RelativePath))
                     objectRuleApplyStarted = true;
                 AtomicReplace(write.TempPath, write.TargetPath);
             }
@@ -424,7 +431,7 @@ public sealed class RemoteJsonUpdateService : IDisposable
             changedFiles.AddRange(removedFiles);
             if (indexChanged)
                 changedFiles.Add(TerritoriesIndexFileName);
-            var changedShardCount = changedFiles.Count(file => file.StartsWith($"{ObjectRuleShardStore.DirectoryName}/", StringComparison.Ordinal));
+            var changedShardCount = changedFiles.Count(IsObjectRulePath);
             var changedFlatCount = changedFiles.Count - changedShardCount;
             LastUpdateStatus = changedFiles.Count == 0
                 ? $"Remote config update complete: validated {index.Files.Count} object-rule shard(s); downloaded data matched the local cache."
@@ -504,6 +511,36 @@ public sealed class RemoteJsonUpdateService : IDisposable
         File.WriteAllBytes(tempPath, bytes);
         tempPaths.Add(tempPath);
         pendingWrites.Add((relativePath, targetPath, tempPath));
+    }
+
+    private async Task StageNpcPresetsAsync(string cacheBustToken,
+        List<(string RelativePath, string TargetPath, string TempPath)> pendingWrites, List<string> tempPaths)
+    {
+        byte[] indexBytes;
+        try
+        {
+            indexBytes = await FetchAsync(NpcPresetIndexFileName, cacheBustToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return;
+        }
+
+        if (!ObjectRuleShardStore.TryParseIndexJson(DecodeUtf8Json(indexBytes), out var index, out var status))
+            throw new InvalidDataException(status);
+        if (!ObjectRuleShardStore.IsNpcPresetIndex(index))
+            throw new InvalidDataException("The NPC preset index can only list territory shards.");
+
+        foreach (var fileName in index.Files)
+        {
+            var path = $"{ObjectRuleShardStore.NpcPresetDirectoryName}/{fileName}";
+            var bytes = await FetchAsync(path, cacheBustToken).ConfigureAwait(false);
+            if (!ObjectRuleShardStore.TryValidateShardJson(DecodeUtf8Json(bytes), fileName, dutyCatalog, out _, out status))
+                throw new InvalidDataException(status);
+            StageIfChanged(path, bytes, pendingWrites, tempPaths);
+        }
+
+        StageIfChanged(NpcPresetIndexFileName, indexBytes, pendingWrites, tempPaths);
     }
 
     private static string DecodeUtf8Json(byte[] bytes)

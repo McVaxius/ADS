@@ -1,6 +1,9 @@
 using System.Numerics;
 using ADS.Models;
+using Dalamud.Game;
+using Dalamud.Game.ClientState.Objects.Enums;
 using Dalamud.Plugin.Services;
+using Lumina.Excel.Sheets;
 
 namespace ADS.Services;
 
@@ -55,7 +58,8 @@ public sealed class ObjectivePlannerService
         DutyContextSnapshot context,
         ObservationSnapshot observation,
         OwnershipMode ownershipMode,
-        bool considerTreasureCoffers)
+        bool considerTreasureCoffers,
+        bool preferReturnShortcut = false)
     {
         var now = DateTime.UtcNow;
         if (!context.PluginEnabled)
@@ -111,6 +115,28 @@ public sealed class ObjectivePlannerService
         }
 
         var playerPosition = objectTable.LocalPlayer?.Position;
+        if (preferReturnShortcut && !context.InCombat && GetBestInteractable(
+                observation.LiveInteractables.Where(x => MatchesCurrentMap(context.MapId, x.MapId)
+                    && IsCheckpointShortcut(x)),
+                playerPosition, context) is { } shortcut)
+        {
+            Current = new PlannerSnapshot
+            {
+                Mode = PlannerMode.Progression,
+                ObjectiveKind = GetProgressionInteractableObjectiveKind(shortcut),
+                Objective = $"Use checkpoint shortcut: {shortcut.Name}",
+                Explanation = "ADS returned to the dungeon checkpoint after death and can use a live shortcut.",
+                TargetName = shortcut.Name,
+                TargetGameObjectId = shortcut.GameObjectId,
+                TargetDistance = GetDistance(playerPosition, shortcut.Position),
+                TargetVerticalDelta = GetVerticalDelta(playerPosition, shortcut.Position),
+                ActiveRule = GetActiveRule(context, shortcut, playerPosition),
+                IsCheckpointShortcut = true,
+                CapturedAtUtc = now,
+            };
+            return;
+        }
+
         var isRawTreasureFollower = dungeonFrontierService.TreasureDungeonRole == ADS.Models.TreasureDungeonRole.Follower;
         var liveMonsterEligibility = objectPriorityRuleService.EvaluateBattleNpcPlanningEligibility(context, observation.LiveMonsters, playerPosition);
         var liveFollowTargetEligibility = objectPriorityRuleService.EvaluateBattleNpcPlanningEligibility(context, observation.LiveFollowTargets, playerPosition);
@@ -739,6 +765,12 @@ public sealed class ObjectivePlannerService
             .Select(x => x.Interactable)
             .FirstOrDefault();
     }
+
+    private static bool IsCheckpointShortcut(ObservedInteractable interactable)
+        => interactable.ObjectKind is ObjectKind.EventObj or ObjectKind.EventNpc
+           && (interactable.Name.Contains("shortcut", StringComparison.OrdinalIgnoreCase)
+               || Plugin.DataManager?.GetExcelSheet<EObjName>(ClientLanguage.English).TryGetRow(interactable.DataId, out var name) == true
+                   && name.Singular.ToString().Contains("shortcut", StringComparison.OrdinalIgnoreCase));
 
     private bool IsProgressionInteractable(
         DutyContextSnapshot context,

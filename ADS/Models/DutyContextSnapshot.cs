@@ -20,6 +20,7 @@ public sealed class DutyContextSnapshot
     public required bool WatchingCutscene { get; init; }
     public bool WatchingCutscene78 { get; init; }
     public required bool InCombat { get; init; }
+    public bool HasNpcParty { get; init; }
     public required bool Mounted { get; init; }
     public bool Casting { get; init; }
     public bool Occupied39 { get; init; }
