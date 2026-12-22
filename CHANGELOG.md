@@ -2,6 +2,11 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-22 - 2.2.0.1 - Praetorium mounted approach
+
+- **Fixed early attack stops on the Praetorium NPC route.** The Magitek Armor moves to its crescent waypoints and pauses for seven seconds at each arrival so mounted combat can clear the nearby enemies.
+- **Added an optional arrival wait for `XYZForceMarch` rules.** Set **Wait-before** to the number of seconds to hold before advancing. A value of zero advances immediately.
+
 ## 2026-12-21 - 2.2.0.0 - Praetorium NPC route and checkpoint recovery
 
 - **Added a bundled Praetorium route for Duty Support and Trust.** With the `DEFAULT` preset selected, ADS stops for the opening packs and clears the lower hallway and crescent in Magitek Armor. Use `/ads rules update` for later route updates.

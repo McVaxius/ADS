@@ -94,7 +94,7 @@ public static class RuleSemanticsCatalog
             [nameof(ObjectPriorityRule.Priority)] = "Lower value wins after scope matching.",
             [nameof(ObjectPriorityRule.PriorityVerticalRadius)] = "Optional vertical-distance gate for ordinary/manual rules.",
             [nameof(ObjectPriorityRule.MaxDistance)] = "Optional distance gate; required positive activation X/Z radius for cardinal holds.",
-            [nameof(ObjectPriorityRule.WaitAtDestinationSeconds)] = "Pre-interact wait; required positive movement duration for cardinal holds.",
+            [nameof(ObjectPriorityRule.WaitAtDestinationSeconds)] = "Pre-interact wait, wait after XYZForceMarch arrival, or movement duration for cardinal holds.",
             [nameof(ObjectPriorityRule.WaitAfterInteractSeconds)] = "Post-interact wait.",
             [nameof(ObjectPriorityRule.Notes)] = "Human documentation only.",
         };
@@ -235,7 +235,8 @@ public static class RuleSemanticsCatalog
         string behavior,
         string commonExample,
         string coordinateField)
-        => new(value, label, goal, behavior, commonExample, Matrix(
+    {
+        var fields = Matrix(
             (nameof(ObjectPriorityRule.Enabled), RuleFieldUse.Optional),
             (nameof(ObjectPriorityRule.TerritoryTypeId), RuleFieldUse.Optional),
             (nameof(ObjectPriorityRule.ContentFinderConditionId), RuleFieldUse.Optional),
@@ -247,7 +248,11 @@ public static class RuleSemanticsCatalog
             (nameof(ObjectPriorityRule.Priority), RuleFieldUse.Recommended),
             (nameof(ObjectPriorityRule.PriorityVerticalRadius), RuleFieldUse.Optional),
             (nameof(ObjectPriorityRule.MaxDistance), RuleFieldUse.Optional),
-            (nameof(ObjectPriorityRule.Notes), RuleFieldUse.Optional)));
+            (nameof(ObjectPriorityRule.WaitAtDestinationSeconds), value == nameof(InteractableClass.XYZForceMarch)
+                ? RuleFieldUse.Optional : RuleFieldUse.Ignored),
+            (nameof(ObjectPriorityRule.Notes), RuleFieldUse.Optional));
+        return new(value, label, goal, behavior, commonExample, fields);
+    }
 
     private static RuleClassificationSemantics Cardinal(string value, string label, string goal, string behavior)
         => new(value, label, goal, behavior, "At the activation point, hold the named world-cardinal direction.", Matrix(

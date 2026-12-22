@@ -187,6 +187,45 @@ public sealed class ForceMarchLockTests
         Assert.Equal(DungeonFrontierService.ForceMarchXyzArrivedReason, fixture.Frontier.LastGhostedManualDestinationReason);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void ForceMarchArrivalWaitHoldsTheNextWaypointUntilExpiryOrTransition(bool alreadyCommitted, bool transition)
+    {
+        using var fixture = new ServiceFixture(Vector3.Zero);
+        var now = DateTime.UnixEpoch;
+        fixture.Execution.ReadUtcNow = () => now;
+        fixture.SetExecutionMode(OwnershipMode.OwnedStartInside);
+        var point = ForceMarchXyz("force:arrive", Vector3.Zero, waitSeconds: 7);
+        fixture.SetFrontierTarget(point, FrontierMode.XyzDestination);
+        if (alreadyCommitted)
+            fixture.CommitForceMarch(point);
+
+        void Update(DutyContextSnapshot context, DungeonFrontierPoint target)
+            => fixture.Execution.Update(context, Planner(PlannerObjectiveKind.XyzForceMarchDestination, target.Name),
+                ObservationSnapshot.Empty, true, false, string.Empty);
+
+        Update(Context(), point);
+        Assert.Contains(point.Key, fixture.VisitedKeys);
+        Assert.Null(fixture.CommittedForceMarch);
+
+        var next = ForceMarchXyz("force:next", new Vector3(40f, 0f, 0f));
+        fixture.SetFrontierTarget(next, FrontierMode.XyzDestination);
+        now += TimeSpan.FromSeconds(6.9);
+        Update(Context(), next);
+        Assert.DoesNotContain(fixture.Commands, command => command.StartsWith("/vnav moveto", StringComparison.Ordinal));
+
+        if (transition)
+            Update(Context(betweenAreas: true), next);
+        else
+            now = DateTime.UnixEpoch.AddSeconds(7);
+
+        Update(Context(), next);
+        Assert.Equal(next.Key, fixture.CommittedForceMarch?.Key);
+        Assert.Contains(fixture.Commands, command => command.StartsWith("/vnav moveto", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void CommittedXyzForceMarchUsesXzFallbackWhenYIsUnreliable()
     {
@@ -244,7 +283,7 @@ public sealed class ForceMarchLockTests
         Assert.Null(fixture.Frontier.LastGhostedManualDestination);
     }
 
-    private static DungeonFrontierPoint ForceMarchXyz(string key, Vector3 position, bool usePlayerYForNavigation = false)
+    private static DungeonFrontierPoint ForceMarchXyz(string key, Vector3 position, bool usePlayerYForNavigation = false, float waitSeconds = 0)
         => new()
         {
             Key = key,
@@ -252,6 +291,7 @@ public sealed class ForceMarchLockTests
             Position = position,
             LevelRowId = 0,
             MapId = 1,
+            SourceRule = new ObjectPriorityRule { Classification = "XYZForceMarch", WaitAtDestinationSeconds = waitSeconds },
             ManualDestinationKind = ManualDestinationKind.Xyz,
             AllowCombatBypass = true,
             UsePlayerYForNavigation = usePlayerYForNavigation,

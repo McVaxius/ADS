@@ -33,8 +33,11 @@ public sealed class ObjectRuleShardStoreTests
         Assert.Contains(service.GetRuntimeRules(humanParty), rule => rule.ObjectName == "regular");
         Assert.Contains(service.GetRuntimeRules(npcParty), rule => rule.ObjectName == "global");
         Assert.DoesNotContain(service.GetRuntimeRules(npcParty), rule => rule.ObjectName == "regular");
-        Assert.Equal(4, service.GetRuntimeRules(npcParty).Count(rule => rule.Classification == "XYZ"
-            && rule.WorldCoordinates is "157.7,186,-5.79" or "195.75,185.999,-7.76" or "153.6,155.54,-55.27" or "225,67.5,70.3"));
+        var npcRules = service.GetRuntimeRules(npcParty);
+        Assert.Equal(3, npcRules.Count(rule => rule.Classification == "XYZ"
+            && rule.WorldCoordinates is "157.7,186,-5.79" or "195.75,185.999,-7.76" or "153.6,155.54,-55.27"));
+        Assert.Equal(4, npcRules.Count(rule => rule.Classification == "XYZForceMarch" && rule.WaitAtDestinationSeconds == 7
+            && rule.WorldCoordinates is "99.4,67,-5.1" or "103.08,67,29.06" or "204.8,67,92.5" or "225,67.5,70.3"));
         Assert.Same(service.Current.Rules, service.GetRuntimeRules(TestDutyContextFactory.Create(territoryId: 1037, hasNpcParty: true)));
 
         Assert.True(service.SaveManifest("Personal", new ObjectPriorityRuleManifest { Rules = [Rule(1044, "custom")] }));

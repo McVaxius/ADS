@@ -76,6 +76,7 @@ public sealed partial class ExecutionService
         ShiftPausedTimer(ref treasureDoorNudgeLastProgressUtc, duration);
         ShiftPausedTimer(ref treasureDoorNudgeUntilUtc, duration);
         ShiftPausedTimer(ref manualDestinationLastProgressUtc, duration);
+        ShiftPausedTimer(ref forceMarchArrivalWaitUntilUtc, duration);
         ShiftPausedTimer(ref closeRangeInteractFallbackLastProgressUtc, duration);
         ShiftPausedTimer(ref nextMountedCombatAttemptUtc, duration);
         ShiftPausedTimer(ref nextLeaveUiAttemptUtc, duration);
@@ -260,6 +261,8 @@ public sealed partial class ExecutionService
     private bool pendingTreasureFollowerLootFollowThrough;
     private ObservedInteractable? pendingCloseRecoveryInteractable;
     private DungeonFrontierPoint? committedForceMarchManualDestination;
+    private DungeonFrontierPoint? forceMarchArrivalWaitPoint;
+    private DateTime forceMarchArrivalWaitUntilUtc;
     private string? interactArrivalWaitKey;
     private DateTime interactArrivalWaitUntilUtc;
     private bool interactArrivalWaitIncludesMovementSettle;
@@ -1402,6 +1405,9 @@ public sealed partial class ExecutionService
             return;
         }
 
+        if (TryHoldForceMarchArrivalWait(context, observation, prefix))
+            return;
+
         if (committedForceMarchManualDestination is not null)
         {
             TryFirePraetoriumMountedCombatAction(context, observation, prefix, preserveMovement: true);
@@ -1645,6 +1651,7 @@ public sealed partial class ExecutionService
     private void CompleteOrClearCommittedForceMarchForUnsafeTransition(DutyContextSnapshot context, string reason)
     {
         var committedDestination = committedForceMarchManualDestination;
+        ClearCommittedForceMarchManualDestination();
         if (committedDestination is null)
             return;
 
@@ -1655,8 +1662,6 @@ public sealed partial class ExecutionService
                 DungeonFrontierService.ForceMarchTransitionReason,
                 $"after {FormatUnsafeTransitionFlags(context)} transition while force-march was committed during {reason}.");
         }
-
-        ClearCommittedForceMarchManualDestination();
     }
 
     private void TryAdvanceRecoveryObjective(PlannerSnapshot planner, ObservationSnapshot observation, string prefix)
@@ -2606,6 +2611,9 @@ public sealed partial class ExecutionService
             ClearCommittedForceMarchManualDestinationIfMatches(navigationPoint);
 
             StopMovementAssists();
+            if (TryBeginForceMarchArrivalWait(navigationPoint, prefix))
+                return true;
+
             var destinationLabel = navigationPoint.IsManualXyzDestination ? "force-march XYZ destination" : "force-march map XZ destination";
             SetPhase(
                 GetFrontierHintPhase(navigationPoint.IsManualMapXzDestination, navigationPoint.IsManualXyzDestination),
@@ -2639,7 +2647,42 @@ public sealed partial class ExecutionService
     private void ClearCommittedForceMarchManualDestination()
     {
         committedForceMarchManualDestination = null;
+        forceMarchArrivalWaitPoint = null;
+        forceMarchArrivalWaitUntilUtc = default;
         lastMountedCombatYieldObjective = string.Empty;
+    }
+
+    private bool TryBeginForceMarchArrivalWait(DungeonFrontierPoint point, string prefix)
+    {
+        var seconds = point.SourceRule?.WaitAtDestinationSeconds ?? 0f;
+        if (!point.IsManualXyzDestination || !float.IsFinite(seconds) || seconds <= 0f)
+            return false;
+
+        var now = TimerUtcNow;
+        forceMarchArrivalWaitPoint = point;
+        forceMarchArrivalWaitUntilUtc = seconds < (DateTime.MaxValue - now).TotalSeconds
+            ? now.AddSeconds(seconds) : DateTime.MaxValue;
+        SetPhase(ExecutionPhase.XyzDestinationHint,
+            $"{prefix} Reached {point.Name}. Holding here for {seconds:0.##}s before continuing the route.");
+        return true;
+    }
+
+    private bool TryHoldForceMarchArrivalWait(DutyContextSnapshot context, ObservationSnapshot observation, string prefix)
+    {
+        if (forceMarchArrivalWaitPoint is not { } point)
+            return false;
+
+        if (TimerUtcNow >= forceMarchArrivalWaitUntilUtc || !MatchesCurrentMap(context, point.MapId)
+            || objectTable.LocalPlayer is not { IsDead: false }
+            || point.SourceRule is { } rule && (!rule.Enabled || !objectPriorityRuleService.MatchesCurrentDutyScopeForEditor(rule, context)))
+        {
+            forceMarchArrivalWaitPoint = null;
+            forceMarchArrivalWaitUntilUtc = default;
+            return false;
+        }
+
+        TryFirePraetoriumMountedCombatAction(context, observation, prefix, preserveMovement: false);
+        return true;
     }
 
     private void ClearCommittedForceMarchManualDestinationIfMatches(DungeonFrontierPoint point)
@@ -3116,6 +3159,9 @@ public sealed partial class ExecutionService
         if (frontierPoint.AllowCombatBypass && (isMapXzDestination || isXyzDestination))
         {
             ClearCommittedForceMarchManualDestinationIfMatches(frontierPoint);
+            if (TryBeginForceMarchArrivalWait(frontierPoint, prefix))
+                return;
+
             SetPhase(
                 GetFrontierHintPhase(isMapXzDestination, isXyzDestination),
                 isXyzDestination
