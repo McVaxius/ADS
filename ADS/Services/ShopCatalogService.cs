@@ -30,16 +30,25 @@ internal sealed class ShopCatalogService(
     {
         var current = GetSnapshot();
         var row = current.CompanyActionRows?.SingleOrDefault(entry => entry.ActionId == actionId);
-        var territory = grandCompany switch { 1 => 128u, 2 => 132u, 3 => 130u, _ => 0u };
+        var (territory, quartermaster) = grandCompany switch
+        {
+            1 => (128u, 1002389u),
+            2 => (132u, 1000165u),
+            3 => (130u, 1003925u),
+            _ => (0u, 0u),
+        };
         var offers = new List<ShopOffer>();
         if (row != null && territory != 0)
         {
             foreach (var placement in current.NpcPlacements.Where(p => p.TerritoryId == territory &&
-                         p.NpcId is 1000165 or 1002389 or 1003925))
+                         p.NpcId == quartermaster))
             {
-                var routes = current.Aetherytes.Where(a => a.TerritoryId == territory)
+                // The Maelstrom office is on the Upper Decks, across the Aftcastle transfer.
+                var routes = current.Aetherytes
+                    .Where(a => a.TerritoryId == territory || territory == 128 && a.TerritoryId == 129 && a.AetheryteId == 8)
                     .Select(a => new ShopRouteCandidate(a.AetheryteId, a.Name, a.Position,
-                        Vector3.Distance(a.Position, placement.Position))).ToArray();
+                        Vector3.Distance(a.Position, placement.Position),
+                        a.TerritoryId == territory ? 0u : 129u, a.TerritoryId == territory ? 0u : 41u)).ToArray();
                 offers.Add(new ShopOffer(ShopOfferKind.CompanyActionShop, 1, "Company actions", 0,
                     placement.NpcId, "OIC quartermaster", territory, placement.TerritoryName, placement.Position,
                     [new(ShopMenuPathStepKind.CompanyActionPurchase, 0, 0)], ShopNpcLinkKind.CustomTalk,

@@ -2,6 +2,10 @@ Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
 
+## 2026-12-22 - 2.2.0.2 - Free Company action purchases
+
+- **Fixed travel to the Maelstrom quartermaster.** ADS now uses the Aftcastle to reach the Upper Decks from the Limsa Lominsa aetheryte. It still walks directly when you are already in the vendor’s district.
+
 ## 2026-12-22 - 2.2.0.1 - Praetorium mounted approach
 
 - **Fixed early attack stops on the Praetorium NPC route.** The Magitek Armor moves to its crescent waypoints and pauses for seven seconds at each arrival so mounted combat can clear the nearby enemies.

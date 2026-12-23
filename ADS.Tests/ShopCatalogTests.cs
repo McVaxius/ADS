@@ -11,6 +11,23 @@ namespace ADS.Tests;
 public sealed class ShopCatalogTests
 {
     [Theory]
+    [InlineData(1, 1002389, 128, 8, 129, 41)]
+    [InlineData(2, 1000165, 132, 2, 0, 0)]
+    [InlineData(3, 1003925, 130, 9, 0, 0)]
+    public void CompanyActionsFollowFcAffiliation(byte gc, uint npc, uint territory, uint crystal, uint transfer, uint shard)
+    {
+        var snapshot = new ShopCatalogSnapshot(new Dictionary<uint, ShopItemSheetRow>(), [], [], [],
+            [new(1002389, 128, "Upper Decks", Vector3.One, 1), new(1000165, 132, "New Gridania", Vector3.One, 2),
+             new(1003925, 130, "Steps of Nald", Vector3.One, 3)],
+            [new(8, "Lower Decks", 129, Vector3.Zero), new(2, "New Gridania", 132, Vector3.Zero),
+             new(9, "Steps of Nald", 130, Vector3.Zero)], [], CompanyActionRows: [new(36, "Seal Sweetener II", 6020, 5)]);
+        var offer = Assert.Single(new ShopCatalogService(new FixedSheets(snapshot)).ResolveCompanyAction(36, 5, gc).Offers);
+        Assert.Equal((npc, territory), (offer.NpcId, offer.TerritoryId));
+        var route = Assert.Single(offer.AetheryteRoutes);
+        Assert.Equal((crystal, transfer, shard), (route.AetheryteId, route.TransferTerritoryId, route.AethernetId));
+    }
+
+    [Theory]
     [InlineData("Target")]
     [InlineData("100")]
     [InlineData("Fixture")]
