@@ -9,39 +9,43 @@ internal readonly record struct ShopRuntimeMenuOption(
 
 internal static class ShopMenuRouteResolver
 {
-    internal const uint LimsaSalvagerTopicId = 3276842;
-    private const uint LimsaSalvagerLevel90ShopId = 1770756;
-    internal static ReadOnlySpan<uint> LimsaSalvagerFeatherShops => [1769610, 1769988, 1769989, 1770475, LimsaSalvagerLevel90ShopId];
+    internal const uint SalvagerTopicId = 3276842;
+    private const uint SalvagerLevel90ShopId = 1770756;
+    internal static ReadOnlySpan<uint> SalvagerFeatherShops => [1769610, 1769988, 1769989, 1770475, SalvagerLevel90ShopId];
     internal static readonly ShopCurrencyIdentity SilverFeatherCurrency = new(ShopCurrencyKind.Item, 12995);
 
     internal static bool IsSilverFeatherExchange(ShopOffer offer) =>
-        (offer.NpcId, offer.TerritoryId) is (1006005, 128) or (1006004, 133) or (1006006, 131)
-        && offer.Kind == ShopOfferKind.SpecialShopItem && LimsaSalvagerFeatherShops.Contains(offer.ShopId)
+        IsCalamitySalvager(offer.NpcId, offer.TerritoryId)
+        && offer.Kind == ShopOfferKind.SpecialShopItem && SalvagerFeatherShops.Contains(offer.ShopId)
         && offer.Currencies is [{ Identity: var currency, AmountPerTransaction: 5 }] && currency == SilverFeatherCurrency;
 
-    public static bool IsLimsaSalvagerFeatherStep(uint npcId, ShopMenuPathStep step)
-        => npcId == 1006005
-            && step.Kind == ShopMenuPathStepKind.TopicSelectShop
-            && LimsaSalvagerFeatherShops.Contains(step.HandlerId);
+    private static bool IsCalamitySalvager(uint npcId, uint territoryId)
+        => (npcId, territoryId) is (1006005, 128) or (1006004, 133) or (1006006, 131);
 
-    internal static bool RequiresLimsaSalvagerExchangeOpen(ShopOffer offer)
-        => offer.NpcId == 1006005 && offer.TerritoryId == 128
-            && offer.ShopId == LimsaSalvagerLevel90ShopId && offer.Kind == ShopOfferKind.SpecialShopItem
+    public static bool IsSalvagerFeatherStep(uint npcId, uint territoryId, ShopMenuPathStep step)
+        => IsCalamitySalvager(npcId, territoryId)
+            && step.Kind == ShopMenuPathStepKind.TopicSelectShop
+            && SalvagerFeatherShops.Contains(step.HandlerId);
+
+    internal static bool RequiresSalvagerExchangeOpen(ShopOffer offer)
+        => offer.ShopId == SalvagerLevel90ShopId && IsSilverFeatherExchange(offer)
             && offer.CallbackPath is
             [
-                { Kind: ShopMenuPathStepKind.ENpcData, HandlerId: LimsaSalvagerTopicId },
-                { Kind: ShopMenuPathStepKind.TopicSelectShop, HandlerId: LimsaSalvagerLevel90ShopId },
+                { Kind: ShopMenuPathStepKind.ENpcData, HandlerId: SalvagerTopicId },
+                { Kind: ShopMenuPathStepKind.TopicSelectShop, HandlerId: SalvagerLevel90ShopId },
             ];
 
-    internal static bool MatchesLimsaSalvagerOwner(
+    internal static bool MatchesSalvagerOwner(
+        uint selectedNpcId,
         (ulong Character, uint Territory, ulong Entity, uint BaseId) owner,
         (ulong Character, uint Territory, ulong Entity, uint BaseId) current)
         => owner.Character != 0 && owner.Character == current.Character
-            && owner.Territory == 128 && owner.Territory == current.Territory
-            && owner.Entity != 0 && owner.BaseId == 1006005
+            && owner.Territory == current.Territory && IsCalamitySalvager(selectedNpcId, owner.Territory)
+            && owner.Entity != 0 && owner.BaseId == selectedNpcId
             && (current.Entity == 0 || current.Entity == owner.Entity && current.BaseId == owner.BaseId);
 
-    public static bool TryResolveLimsaSalvagerTopicIndex(
+    public static bool TryResolveSalvagerTopicIndex(
+        uint selectedNpcId,
         ShopMenuPathStep? completedParent,
         (ulong Character, uint Territory, ulong Entity, uint BaseId) owner,
         (ulong Character, uint Territory, ulong Entity, uint BaseId) current,
@@ -51,10 +55,10 @@ internal static class ShopMenuRouteResolver
         out int index)
     {
         index = -1;
-        if (completedParent is not { Kind: ShopMenuPathStepKind.ENpcData, HandlerId: LimsaSalvagerTopicId }
-            || !MatchesLimsaSalvagerOwner(owner, current)
+        if (completedParent is not { Kind: ShopMenuPathStepKind.ENpcData, HandlerId: SalvagerTopicId }
+            || !MatchesSalvagerOwner(selectedNpcId, owner, current)
             || string.IsNullOrWhiteSpace(shopLabel)
-            || tierLabels.Length != LimsaSalvagerFeatherShops.Length)
+            || tierLabels.Length != SalvagerFeatherShops.Length)
             return false;
 
         // The whole live tier menu identifies the submenu after the game clears the NPC target.

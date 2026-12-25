@@ -2742,7 +2742,7 @@ public sealed class ShopPurchaseRunnerTests
     public void FeatherChainReusesVerifiedRowsAndClosesOnlyAfterTheLastBundle()
     {
         var clock = new FakeClock();
-        var runtime = new FakeRuntime { CurrentTerritoryId = 128, LimsaExchangeCanOpen = true, MenuStepsRemaining = 2,
+        var runtime = new FakeRuntime { CurrentTerritoryId = 128, SalvagerExchangeCanOpen = true, MenuStepsRemaining = 2,
             ApplyItemDelta = true, ApplyCurrencyDelta = true, OwnedFeatherExchangeVisible = true };
         runtime.SelectionMenuNpcIds.Add(1006005);
         runtime.ArmouryDestinations.UnionWith([101u, 201u]);
@@ -2790,7 +2790,7 @@ public sealed class ShopPurchaseRunnerTests
         Assert.Equal(1, runtime.GetPurchaseOutputCount(201));
         Assert.Equal([0, 5], runtime.SubmittedRuntimeRows);
         Assert.Single(runtime.InteractedNpcIds);
-        Assert.Single(runtime.Events, entry => entry == "open-limsa-exchange");
+        Assert.Single(runtime.Events, entry => entry == "open-salvager-exchange");
         Assert.Equal(1, runtime.CloseUiCount);
         Assert.False(runtime.IsAnyShopVisible);
     }
@@ -3038,23 +3038,28 @@ public sealed class ShopPurchaseRunnerTests
         Assert.Equal(0, runtime.CloseUiCount);
     }
 
-    [Fact]
-    public void LimsaLevel90CompletesBothMenuStepsAndOpensTheExchangeOnceBeforePurchase()
+    [Theory]
+    [InlineData(1006005u, 128u)]
+    [InlineData(1006004u, 133u)]
+    [InlineData(1006006u, 131u)]
+    public void SalvagerLevel90CompletesBothMenuStepsAndOpensTheExchangeOnceBeforePurchase(uint npcId, uint territory)
     {
         var runtime = new FakeRuntime
         {
-            CurrentTerritoryId = 128,
+            CurrentTerritoryId = territory,
             MenuStepsRemaining = 2,
             ApplyItemDelta = true,
             ApplyCurrencyDelta = true,
         };
-        runtime.SelectionMenuNpcIds.Add(1006005);
+        runtime.SelectionMenuNpcIds.Add(npcId);
+        var cost = new ShopCurrencyCost(ShopCurrencyKind.Item, 12995, "Silver Chocobo Feather", 5);
+        runtime.SetCurrency(cost.Identity, 10);
         var clock = new FakeClock();
-        var offer = Offer(1770756, 1006005, 1, 128,
+        var offer = Offer(1770756, npcId, 1, territory,
         [
             new(ShopMenuPathStepKind.ENpcData, 7, 3276842),
             new(ShopMenuPathStepKind.TopicSelectShop, 6, 1770756),
-        ]);
+        ]) with { Currencies = [cost] };
         var runner = new ShopPurchaseRunner(new FakeCatalog(Resolution(1, [offer])), runtime, clock);
         Assert.True(runner.Start(new ShopPurchaseRequest(100, 1)));
 
@@ -3066,16 +3071,18 @@ public sealed class ShopPurchaseRunnerTests
         Assert.Equal(2, runtime.MenuSelectCount);
         runner.Update();
         Assert.Equal(0, runtime.SubmitCount);
-        Assert.DoesNotContain("open-limsa-exchange", runtime.Events);
+        Assert.DoesNotContain("open-salvager-exchange", runtime.Events);
 
-        runtime.LimsaExchangeCanOpen = true;
+        runtime.SalvagerExchangeCanOpen = true;
         Drive(runner);
 
         Assert.True(runner.Status.Succeeded);
+        Assert.Equal(1, runtime.ItemCount);
+        Assert.Equal(5, runtime.GetAvailableCurrency(cost));
         Assert.Equal(
-            ["select-menu:7", "select-menu:6", "open-limsa-exchange", "submit:1006005"],
+            ["select-menu:7", "select-menu:6", "open-salvager-exchange", $"submit:{npcId}"],
             runtime.Events.Where(entry => entry.StartsWith("select-menu:", StringComparison.Ordinal)
-                || entry == "open-limsa-exchange" || entry.StartsWith("submit:", StringComparison.Ordinal)));
+                || entry == "open-salvager-exchange" || entry.StartsWith("submit:", StringComparison.Ordinal)));
     }
 
     private static ShopPurchaseRunner CreateRunner(int quantity, FakeRuntime runtime, FakeClock clock)
@@ -3377,7 +3384,7 @@ public sealed class ShopPurchaseRunnerTests
         public bool OwnedFeatherExchangeVisible { get; set; }
         public bool IsOwnedFeatherExchangeVisible(EvaluatedShopOffer offer) => ExpectedShopVisible && OwnedFeatherExchangeVisible;
         public int MenuStepsRemaining { get; set; } = 1;
-        public bool LimsaExchangeCanOpen { get; set; }
+        public bool SalvagerExchangeCanOpen { get; set; }
 
         public bool TrySelectMenu(int index)
         {
@@ -3392,11 +3399,11 @@ public sealed class ShopPurchaseRunnerTests
             return accepted;
         }
 
-        public bool TryOpenLimsaSalvagerExchange(ShopOffer offer)
+        public bool TryOpenSalvagerExchange(ShopOffer offer)
         {
-            if (!LimsaExchangeCanOpen)
+            if (!SalvagerExchangeCanOpen)
                 return false;
-            Events.Add("open-limsa-exchange");
+            Events.Add("open-salvager-exchange");
             return true;
         }
 

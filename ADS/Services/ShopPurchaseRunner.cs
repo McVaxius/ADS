@@ -77,7 +77,7 @@ internal sealed class ShopPurchaseRunner
     private DateTime lastActionAtUtc = DateTime.MinValue;
     private int phaseAttempts;
     private int menuPathIndex;
-    private bool limsaExchangeOpenSent;
+    private bool salvagerExchangeOpenSent;
     private long initialItemCount;
     private long lastVerifiedItemCount;
     private bool anyPurchaseCallbackSent;
@@ -1144,9 +1144,9 @@ internal sealed class ShopPurchaseRunner
             return;
         }
 
-        var needsLimsaExchangeOpen = ShopMenuRouteResolver.RequiresLimsaSalvagerExchangeOpen(selected.Offer)
-            && !limsaExchangeOpenSent;
-        if (!needsLimsaExchangeOpen && runtime.IsExpectedShopVisible(selected.Offer.Kind))
+        var needsSalvagerExchangeOpen = ShopMenuRouteResolver.RequiresSalvagerExchangeOpen(selected.Offer)
+            && !salvagerExchangeOpenSent;
+        if (!needsSalvagerExchangeOpen && runtime.IsExpectedShopVisible(selected.Offer.Kind))
         {
             SetPhase(RunnerPhase.ValidatingUi, "Validating the live shop row against sheet data.");
             return;
@@ -1158,12 +1158,12 @@ internal sealed class ShopPurchaseRunner
             return;
         }
 
-        if (needsLimsaExchangeOpen && menuPathIndex == selected.Offer.CallbackPath.Count)
+        if (needsSalvagerExchangeOpen && menuPathIndex == selected.Offer.CallbackPath.Count)
         {
-            if (runtime.TryOpenLimsaSalvagerExchange(selected.Offer))
+            if (runtime.TryOpenSalvagerExchange(selected.Offer))
             {
-                limsaExchangeOpenSent = true;
-                SetStatus("Opening the selected Limsa Lv. 90 item exchange.");
+                salvagerExchangeOpenSent = true;
+                SetStatus("Opening the selected Salvager Lv. 90 item exchange.");
             }
             return;
         }
@@ -1634,7 +1634,7 @@ internal sealed class ShopPurchaseRunner
         if (next == RunnerPhase.OpeningMenu)
         {
             menuPathIndex = 0;
-            limsaExchangeOpenSent = false;
+            salvagerExchangeOpenSent = false;
         }
         SetStatus(message);
         diagnostic($"Phase {PhaseName(previous)} -> {PhaseName(next)}: {message}");

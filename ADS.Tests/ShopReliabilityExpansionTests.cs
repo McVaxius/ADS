@@ -212,19 +212,19 @@ public sealed class ShopReliabilityExpansionTests
     }
 
     [Fact]
-    public unsafe void LimsaExchangeConfirmationRequiresTheNativeDialogRowAndQuantity()
+    public unsafe void SalvagerExchangeConfirmationRequiresTheNativeDialogRowAndQuantity()
     {
         var agent = new AgentShop { DialogAddonId = 41, SelectedItemIndex = 3, SelectedItemStackSize = 1 };
 
-        Assert.True(DalamudShopPurchaseRuntime.MatchesLimsaExchangeSelection(&agent, 41, 3, 1));
-        Assert.False(DalamudShopPurchaseRuntime.MatchesLimsaExchangeSelection(&agent, 42, 3, 1));
-        Assert.False(DalamudShopPurchaseRuntime.MatchesLimsaExchangeSelection(&agent, 41, 4, 1));
-        Assert.False(DalamudShopPurchaseRuntime.MatchesLimsaExchangeSelection(&agent, 41, 3, 2));
-        Assert.False(DalamudShopPurchaseRuntime.MatchesLimsaExchangeSelection(&agent, 0, 3, 1));
+        Assert.True(DalamudShopPurchaseRuntime.MatchesSalvagerExchangeSelection(&agent, 41, 3, 1));
+        Assert.False(DalamudShopPurchaseRuntime.MatchesSalvagerExchangeSelection(&agent, 42, 3, 1));
+        Assert.False(DalamudShopPurchaseRuntime.MatchesSalvagerExchangeSelection(&agent, 41, 4, 1));
+        Assert.False(DalamudShopPurchaseRuntime.MatchesSalvagerExchangeSelection(&agent, 41, 3, 2));
+        Assert.False(DalamudShopPurchaseRuntime.MatchesSalvagerExchangeSelection(&agent, 0, 3, 1));
     }
 
     [Fact]
-    public void LimsaEquipWarningRequiresTheFullLocalizedTransactionPrompt()
+    public void SalvagerEquipWarningRequiresTheFullLocalizedTransactionPrompt()
     {
         const string expected = "You cannot currently equip this item.\nProceed with the transaction?";
         Assert.True(DalamudShopPurchaseRuntime.MatchesEquipmentWarning(
@@ -236,15 +236,18 @@ public sealed class ShopReliabilityExpansionTests
     }
 
     [Theory]
-    [InlineData(1_769_610u, 2)]
-    [InlineData(1_769_988u, 3)]
-    [InlineData(1_769_989u, 4)]
-    [InlineData(1_770_475u, 5)]
-    [InlineData(1_770_756u, 6)]
-    public void LimsaSalvagerTopicRequiresCompletedParentAndVerifiedTierMenu(uint shopId, int slot)
+    [InlineData(1_006_005u, 128u, 1_769_610u, 2)]
+    [InlineData(1_006_005u, 128u, 1_769_988u, 3)]
+    [InlineData(1_006_005u, 128u, 1_769_989u, 4)]
+    [InlineData(1_006_005u, 128u, 1_770_475u, 5)]
+    [InlineData(1_006_005u, 128u, 1_770_756u, 6)]
+    [InlineData(1_006_004u, 133u, 1_770_756u, 6)]
+    [InlineData(1_006_006u, 131u, 1_770_756u, 6)]
+    public void SalvagerTopicRequiresCompletedParentAndVerifiedTierMenu(uint npcId, uint territory, uint shopId, int slot)
     {
         var parent = new ShopMenuPathStep(ShopMenuPathStepKind.ENpcData, 7, 3_276_842);
-        var owner = (Character: 1uL, Territory: 128u, Entity: 2uL, BaseId: 1_006_005u);
+        var owner = (Character: 1uL, Territory: territory, Entity: 2uL, BaseId: npcId);
+        var otherTerritory = territory == 128 ? 133u : 128u;
         string[] entries =
         [
             "Dream of the Fayth Exchange",
@@ -257,30 +260,30 @@ public sealed class ShopReliabilityExpansionTests
         ];
 
         var step = new ShopMenuPathStep(ShopMenuPathStepKind.TopicSelectShop, slot, shopId);
-        Assert.True(ShopMenuRouteResolver.IsLimsaSalvagerFeatherStep(owner.BaseId, step));
-        Assert.False(ShopMenuRouteResolver.IsLimsaSalvagerFeatherStep(1_006_004u, step));
-        Assert.False(ShopMenuRouteResolver.IsLimsaSalvagerFeatherStep(owner.BaseId, step with { HandlerId = 1_769_607u }));
+        Assert.True(ShopMenuRouteResolver.IsSalvagerFeatherStep(npcId, territory, step));
+        Assert.False(ShopMenuRouteResolver.IsSalvagerFeatherStep(npcId, otherTerritory, step));
+        Assert.False(ShopMenuRouteResolver.IsSalvagerFeatherStep(npcId, territory, step with { HandlerId = 1_769_607u }));
         var label = entries[slot];
         var tierLabels = entries[2..];
-        Assert.True(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(parent, owner, owner, label, tierLabels, entries, out var index));
+        Assert.True(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, parent, owner, owner, label, tierLabels, entries, out var index));
         Assert.Equal(slot, index);
 
         var noTarget = (owner.Character, owner.Territory, Entity: 0uL, BaseId: 0u);
-        Assert.True(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(parent, owner, noTarget, label, tierLabels, entries, out index));
+        Assert.True(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, parent, owner, noTarget, label, tierLabels, entries, out index));
         Assert.Equal(slot, index);
-        Assert.False(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(parent, owner, noTarget, label, tierLabels, [label], out index));
-        Assert.False(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(parent, owner, (owner.Character, 133u, 0uL, 0u), label, tierLabels, entries, out index));
-        Assert.False(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(parent, owner, (99uL, owner.Territory, 0uL, 0u), label, tierLabels, entries, out index));
+        Assert.False(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, parent, owner, noTarget, label, tierLabels, [label], out index));
+        Assert.False(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, parent, owner, (owner.Character, otherTerritory, 0uL, 0u), label, tierLabels, entries, out index));
+        Assert.False(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, parent, owner, (99uL, territory, 0uL, 0u), label, tierLabels, entries, out index));
 
         Array.Reverse(entries);
-        Assert.True(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(parent, owner, noTarget, label, tierLabels, entries, out index));
+        Assert.True(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, parent, owner, noTarget, label, tierLabels, entries, out index));
         Assert.Equal(entries.Length - slot - 1, index);
 
-        Assert.False(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(parent, owner, noTarget, label, tierLabels, [.. entries, label], out index));
+        Assert.False(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, parent, owner, noTarget, label, tierLabels, [.. entries, label], out index));
         Assert.Equal(-1, index);
-        Assert.False(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(parent, owner, (1uL, 128u, 3uL, 1_006_005u), label, tierLabels, entries, out index));
+        Assert.False(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, parent, owner, (owner.Character, territory, 3uL, npcId), label, tierLabels, entries, out index));
         Assert.Equal(-1, index);
-        Assert.False(ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(null, owner, noTarget, label, tierLabels, entries, out index));
+        Assert.False(ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(npcId, null, owner, noTarget, label, tierLabels, entries, out index));
         Assert.Equal(-1, index);
     }
 

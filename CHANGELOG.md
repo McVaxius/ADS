@@ -1,6 +1,7 @@
 Upcoming
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
+- **Fixed Silver Chocobo Feather Exchange menu selection in Gridania and Ul'dah.** ADS selects the named tier from the Calamity Salvager's visible submenu.
 
 ## 2026-12-22 - 2.2.0.2 - Free Company action purchases
 

@@ -317,7 +317,7 @@ internal interface IShopPurchaseRuntime
     bool IsOwnedFeatherExchangeVisible(EvaluatedShopOffer offer) => false;
     bool TrySelectMenu(int index);
     bool TrySelectMenu(ShopMenuPathStep step, uint npcId, ShopMenuPathStep? completedParent = null) => TrySelectMenu(step.Index);
-    bool TryOpenLimsaSalvagerExchange(ShopOffer offer) => false;
+    bool TryOpenSalvagerExchange(ShopOffer offer) => false;
     ShopUiValidationResult ValidateShopUi(EvaluatedShopOffer offer);
     bool SubmitPurchase(EvaluatedShopOffer offer, int runtimeRow, int transactionCount);
     bool IsOwnedConfirmationPending(EvaluatedShopOffer offer, int transactionCount) => false;
@@ -365,8 +365,8 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
     private string grandCompanyRouteKey = string.Empty;
     private int grandCompanySelectionStage;
     private ShopConfirmationToken? confirmationToken;
-    private nint confirmedLimsaExchangeDialog;
-    private (nint Addon, uint Id, bool Confirmed)? limsaEquipWarning;
+    private nint confirmedSalvagerExchangeDialog;
+    private (nint Addon, uint Id, bool Confirmed)? salvagerEquipWarning;
     private string? readableOwnedSelectYesNoPrompt;
     private bool unreadableOwnedSelectYesnoWarningLogged;
     private DateTime nextRelicUiCleanupUtc;
@@ -1538,8 +1538,8 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
 
         try
         {
-            if (ShopMenuRouteResolver.IsLimsaSalvagerFeatherStep(npcId, step))
-                return TrySelectLimsaSalvagerExchange(step.HandlerId, completedParent);
+            if (ShopMenuRouteResolver.IsSalvagerFeatherStep(npcId, CurrentTerritoryId, step))
+                return TrySelectSalvagerExchange(npcId, step.HandlerId, completedParent);
 
             var selector = EventHandlerSelector.Instance();
             var events = EventFramework.Instance();
@@ -1583,10 +1583,10 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
         }
     }
 
-    private bool TrySelectLimsaSalvagerExchange(uint shopId, ShopMenuPathStep? completedParent)
+    private bool TrySelectSalvagerExchange(uint npcId, uint shopId, ShopMenuPathStep? completedParent)
     {
         var parentMatches = completedParent is
-            { Kind: ShopMenuPathStepKind.ENpcData, HandlerId: ShopMenuRouteResolver.LimsaSalvagerTopicId };
+            { Kind: ShopMenuPathStepKind.ENpcData, HandlerId: ShopMenuRouteResolver.SalvagerTopicId };
         bool? ownerMatches = null;
         bool? visible = null;
         bool? ready = null;
@@ -1615,7 +1615,7 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
 
             var data = Plugin.DataManager;
             stage = "TopicSelect row lookup";
-            if (!data.GetExcelSheet<TopicSelect>().TryGetRow(ShopMenuRouteResolver.LimsaSalvagerTopicId, out var topic))
+            if (!data.GetExcelSheet<TopicSelect>().TryGetRow(ShopMenuRouteResolver.SalvagerTopicId, out var topic))
                 return false;
             stage = "typed SpecialShop membership";
             typedMembership = topic.Shop.Any(reference => reference.RowId == shopId && reference.Is<SpecialShop>());
@@ -1641,10 +1641,10 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
             var current = (Character: CharacterId, Territory: CurrentTerritoryId,
                 Entity: target?.GameObjectId ?? 0, BaseId: target?.BaseId ?? 0);
 
-            ownerMatches = ShopMenuRouteResolver.MatchesLimsaSalvagerOwner(owner, current);
+            ownerMatches = ShopMenuRouteResolver.MatchesSalvagerOwner(npcId, owner, current);
             var shopLabel = shop.Name.ToString();
-            if (!ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(
-                    completedParent, owner, current, shopLabel, tierLabels, labels, out var liveIndex))
+            if (!ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(
+                    npcId, completedParent, owner, current, shopLabel, tierLabels, labels, out var liveIndex))
             {
                 var expected = shopLabel.Trim();
                 exactMatches = labels.Count(label => string.Equals(label?.Trim(), expected, StringComparison.Ordinal));
@@ -1661,12 +1661,12 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
         finally
         {
             log.Debug(
-                "[ADS][Shop] Limsa Salvager submenu attempt. Stage={Stage}, ParentMatches={ParentMatches}, " +
+                "[ADS][Shop] Calamity Salvager submenu attempt. NpcId={NpcId}, Stage={Stage}, ParentMatches={ParentMatches}, " +
                 "OwnerMatches={OwnerMatches}, " +
                 "SelectStringVisible={SelectStringVisible}, SelectStringReady={SelectStringReady}, " +
                 "TypedMembership={TypedMembership}, PopupEntries={PopupEntries}, ExactMatches={ExactMatches}, " +
                 "CallbackReached={CallbackReached}.",
-                stage, parentMatches, ownerMatches?.ToString() ?? "unexamined",
+                npcId, stage, parentMatches, ownerMatches?.ToString() ?? "unexamined",
                 visible?.ToString() ?? "unexamined",
                 ready?.ToString() ?? "unexamined", typedMembership?.ToString() ?? "unexamined",
                 popupEntries?.ToString() ?? "unexamined", exactMatches?.ToString() ?? "unexamined", callbackReached);
@@ -1675,7 +1675,7 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
 
     private static bool TryReadFeatherTierLabels(Lumina.Excel.ExcelSheet<SpecialShop> shops, out string[] labels)
     {
-        var tierShopIds = ShopMenuRouteResolver.LimsaSalvagerFeatherShops;
+        var tierShopIds = ShopMenuRouteResolver.SalvagerFeatherShops;
         labels = new string[tierShopIds.Length];
         for (var index = 0; index < labels.Length; index++)
         {
@@ -1686,13 +1686,13 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
         return true;
     }
 
-    public bool TryOpenLimsaSalvagerExchange(ShopOffer offer)
+    public bool TryOpenSalvagerExchange(ShopOffer offer)
     {
-        if (!ShopMenuRouteResolver.RequiresLimsaSalvagerExchangeOpen(offer)
+        if (!ShopMenuRouteResolver.RequiresSalvagerExchangeOpen(offer)
             || IsSelectionMenuVisible || HasUnexpectedConfirmation)
             return false;
 
-        if (!OwnsLimsaSalvagerInteraction())
+        if (!OwnsSalvagerInteraction(offer))
             return false;
 
         var addon = RaptureAtkUnitManager.Instance()->GetAddonByName("ShopExchangeItem");
@@ -1704,16 +1704,17 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
 
         var open = new AtkValue { Type = AtkValueType.Int, Int = 5 };
         addon->FireCallback(1u, &open, true);
-        log.Debug("[ADS][Shop] Dispatched the owned Limsa Lv. 90 ShopExchangeItem open callback.");
+        log.Debug("[ADS][Shop] Dispatched the owned Salvager Lv. 90 ShopExchangeItem open callback.");
         return true;
     }
 
-    private bool OwnsLimsaSalvagerInteraction()
+    private bool OwnsSalvagerInteraction(ShopOffer offer)
     {
         var target = targetManager.Target;
-        return ShopMenuRouteResolver.MatchesLimsaSalvagerOwner(
-            (shopUiCharacter, shopUiTerritory, shopUiNpc, shopUiNpcBaseId),
-            (CharacterId, CurrentTerritoryId, target?.GameObjectId ?? 0, target?.BaseId ?? 0));
+        return offer.TerritoryId == shopUiTerritory
+            && ShopMenuRouteResolver.MatchesSalvagerOwner(offer.NpcId,
+                (shopUiCharacter, shopUiTerritory, shopUiNpc, shopUiNpcBaseId),
+                (CharacterId, CurrentTerritoryId, target?.GameObjectId ?? 0, target?.BaseId ?? 0));
     }
 
     public bool IsTalkVisible => GameInteractionHelper.IsAddonVisible("Talk");
@@ -1953,8 +1954,8 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
                 CloseShopAddon("FreeCompany");
             }
             readableOwnedSelectYesNoPrompt = null;
-            confirmedLimsaExchangeDialog = 0;
-            limsaEquipWarning = null;
+            confirmedSalvagerExchangeDialog = 0;
+            salvagerEquipWarning = null;
             confirmationToken = new ShopConfirmationToken(offer, transactionCount, DateTime.UtcNow, runtimeRow);
             unreadableOwnedSelectYesnoWarningLogged = false;
             log.Information(
@@ -2007,19 +2008,19 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
     {
         readableOwnedSelectYesNoPrompt = null;
         var token = confirmationToken;
-        if (token != null && HasLimsaEquipWarning(offer.Offer))
-            return ReadLimsaEquipWarning(offer.Offer, token, transactionCount, out _, out _) == LimsaWarningStep.Wait;
+        if (token != null && HasSalvagerEquipWarning(offer.Offer))
+            return ReadSalvagerEquipWarning(offer.Offer, token, transactionCount, out _, out _) == SalvagerWarningStep.Wait;
 
-        if (token != null && ShopMenuRouteResolver.RequiresLimsaSalvagerExchangeOpen(offer.Offer)
+        if (token != null && ShopMenuRouteResolver.RequiresSalvagerExchangeOpen(offer.Offer)
             && GameInteractionHelper.IsAddonVisible("ShopExchangeItemDialog")
             && !GameInteractionHelper.IsAddonVisible("SelectYesno"))
         {
             if (token.IsConsumed)
             {
                 var visible = RaptureAtkUnitManager.Instance()->GetAddonByName("ShopExchangeItemDialog");
-                return visible != null && visible->IsVisible && (nint)visible == confirmedLimsaExchangeDialog;
+                return visible != null && visible->IsVisible && (nint)visible == confirmedSalvagerExchangeDialog;
             }
-            var dialog = ReadLimsaExchangeDialog(offer.Offer, token, transactionCount);
+            var dialog = ReadSalvagerExchangeDialog(offer.Offer, token, transactionCount);
             return dialog != null && (!dialog->IsReady || FindExchangeButtonClick(dialog) == null);
         }
 
@@ -2047,17 +2048,17 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
         var token = confirmationToken;
         if (token == null || transactionCount <= 0)
             return false;
-        if (HasLimsaEquipWarning(offer.Offer))
+        if (HasSalvagerEquipWarning(offer.Offer))
         {
-            var step = ReadLimsaEquipWarning(offer.Offer, token, transactionCount, out var warning, out var buttonClick);
-            if (step is not (LimsaWarningStep.CheckProceed or LimsaWarningStep.Confirm))
+            var step = ReadSalvagerEquipWarning(offer.Offer, token, transactionCount, out var warning, out var buttonClick);
+            if (step is not (SalvagerWarningStep.CheckProceed or SalvagerWarningStep.Confirm))
                 return false;
             var listener = buttonClick->Listener;
             if (listener->VirtualTable == null || listener->VirtualTable->ReceiveEvent == null)
                 return false;
 
-            limsaEquipWarning = ((nint)warning, warning->AtkUnitBase.Id, step == LimsaWarningStep.Confirm);
-            if (step == LimsaWarningStep.CheckProceed)
+            salvagerEquipWarning = ((nint)warning, warning->AtkUnitBase.Id, step == SalvagerWarningStep.Confirm);
+            if (step == SalvagerWarningStep.CheckProceed)
             {
                 // The checkbox changes its own state before notifying the dialog.
                 var proceed = warning->ConfirmCheckBox;
@@ -2065,14 +2066,14 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
                 if (!proceed->IsChecked || !GameInteractionHelper.TryDispatchRegisteredClick(buttonClick))
                     return false;
 
-                log.Information("[ADS][Shop] Checked Proceed and notified the owned Limsa equipment warning.");
+                log.Information("[ADS][Shop] Checked Proceed and notified the owned Salvager equipment warning.");
                 return true;
             }
 
             if (!GameInteractionHelper.TryDispatchRegisteredClick(buttonClick))
                 return false;
 
-            log.Information("[ADS][Shop] Dispatched OK for the owned Limsa equipment warning after Proceed was checked.");
+            log.Information("[ADS][Shop] Dispatched OK for the owned Salvager equipment warning after Proceed was checked.");
             return true;
         }
         if (token.IsConsumed)
@@ -2140,13 +2141,13 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
 
         if (GameInteractionHelper.IsAddonVisible("ShopExchangeItemDialog"))
         {
-            if (ShopMenuRouteResolver.RequiresLimsaSalvagerExchangeOpen(offer.Offer))
+            if (ShopMenuRouteResolver.RequiresSalvagerExchangeOpen(offer.Offer))
             {
-                var dialog = ReadLimsaExchangeDialog(offer.Offer, token, transactionCount);
+                var dialog = ReadSalvagerExchangeDialog(offer.Offer, token, transactionCount);
                 var click = dialog != null && dialog->IsReady ? FindExchangeButtonClick(dialog) : null;
                 if (click == null)
                 {
-                    log.Warning("[ADS][Shop] Could not bind the Limsa Lv. 90 confirmation to the selected row, quantity and Exchange button.");
+                    log.Warning("[ADS][Shop] Could not bind the Salvager Lv. 90 confirmation to the selected row, quantity and Exchange button.");
                     return false;
                 }
                 if (ValidateExchangeShop(offer) is not { State: ShopUiValidationState.Valid, RuntimeRow: var row }
@@ -2157,8 +2158,8 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
 
                 if (!GameInteractionHelper.TryDispatchRegisteredClick(click))
                     return false;
-                confirmedLimsaExchangeDialog = (nint)dialog;
-                log.Information("[ADS][Shop] Dispatched Exchange for the verified Limsa Lv. 90 bundle.");
+                confirmedSalvagerExchangeDialog = (nint)dialog;
+                log.Information("[ADS][Shop] Dispatched Exchange for the verified Salvager Lv. 90 bundle.");
                 return true;
             }
             if (!token.TryConsumeStructured(token.ItemId, token.Quantity, costs, now))
@@ -2168,9 +2169,9 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
         return false;
     }
 
-    private AtkUnitBase* ReadLimsaExchangeDialog(ShopOffer offer, ShopConfirmationToken token, int transactions)
+    private AtkUnitBase* ReadSalvagerExchangeDialog(ShopOffer offer, ShopConfirmationToken token, int transactions)
     {
-        if (!OwnsLimsaSalvagerInteraction() || token.ItemId != offer.ReceiveItemId || transactions <= 0)
+        if (!OwnsSalvagerInteraction(offer) || token.ItemId != offer.ReceiveItemId || transactions <= 0)
             return null;
         var manager = RaptureAtkUnitManager.Instance();
         var dialog = manager->GetAddonByName("ShopExchangeItemDialog");
@@ -2178,30 +2179,30 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
         var agent = AgentShop.Instance();
         return dialog != null && dialog->IsVisible && shop != null && agent != null && agent->IsAgentActive()
             && agent->AddonId == shop->Id && string.Equals(agent->ShopName.ToString(), offer.ShopName, StringComparison.Ordinal)
-            && MatchesLimsaExchangeSelection(agent, dialog->Id, token.RuntimeRow, transactions)
+            && MatchesSalvagerExchangeSelection(agent, dialog->Id, token.RuntimeRow, transactions)
             ? dialog : null;
     }
 
-    internal static bool MatchesLimsaExchangeSelection(AgentShop* agent, uint dialogId, int runtimeRow, int transactions)
+    internal static bool MatchesSalvagerExchangeSelection(AgentShop* agent, uint dialogId, int runtimeRow, int transactions)
         => agent != null && dialogId != 0 && agent->DialogAddonId == dialogId
             && runtimeRow >= 0 && agent->SelectedItemIndex == runtimeRow
             && transactions > 0 && agent->SelectedItemStackSize == transactions;
 
-    private enum LimsaWarningStep { Unowned, Wait, CheckProceed, Confirm }
+    private enum SalvagerWarningStep { Unowned, Wait, CheckProceed, Confirm }
 
-    private bool HasLimsaEquipWarning(ShopOffer offer) => confirmedLimsaExchangeDialog != 0
-        && ShopMenuRouteResolver.RequiresLimsaSalvagerExchangeOpen(offer)
+    private bool HasSalvagerEquipWarning(ShopOffer offer) => confirmedSalvagerExchangeDialog != 0
+        && ShopMenuRouteResolver.RequiresSalvagerExchangeOpen(offer)
         && GameInteractionHelper.IsAddonVisible("SelectYesno");
 
-    private LimsaWarningStep ReadLimsaEquipWarning(ShopOffer offer, ShopConfirmationToken token, int transactions,
+    private SalvagerWarningStep ReadSalvagerEquipWarning(ShopOffer offer, ShopConfirmationToken token, int transactions,
         out AddonSelectYesno* warning, out AtkEvent* click)
     {
         warning = null;
         click = null;
-        if (!token.IsConsumed || !token.IsWithinLifetime(DateTime.UtcNow) || !OwnsLimsaSalvagerInteraction()
+        if (!token.IsConsumed || !token.IsWithinLifetime(DateTime.UtcNow) || !OwnsSalvagerInteraction(offer)
             || transactions <= 0 || token.ItemId != offer.ReceiveItemId
             || token.Quantity != (long)offer.ReceiveCount * transactions)
-            return LimsaWarningStep.Unowned;
+            return SalvagerWarningStep.Unowned;
 
         var manager = RaptureAtkUnitManager.Instance();
         warning = (AddonSelectYesno*)manager->GetAddonByName("SelectYesno");
@@ -2211,36 +2212,36 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
             || agent == null || !agent->IsAgentActive() || agent->AddonId != shop->Id
             || warning->AtkUnitBase.BlockedParentId != shop->Id
             || !string.Equals(agent->ShopName.ToString(), offer.ShopName, StringComparison.Ordinal)
-            || (limsaEquipWarning is { } prior && (prior.Addon != (nint)warning || prior.Id != warning->AtkUnitBase.Id)))
-            return LimsaWarningStep.Unowned;
+            || (salvagerEquipWarning is { } prior && (prior.Addon != (nint)warning || prior.Id != warning->AtkUnitBase.Id)))
+            return SalvagerWarningStep.Unowned;
 
         if (!warning->AtkUnitBase.IsReady || !GameInteractionHelper.TryGetSelectYesNoPromptText(warning, out var prompt))
-            return LimsaWarningStep.Wait;
+            return SalvagerWarningStep.Wait;
 
         var rows = Plugin.DataManager.GetExcelSheet<Lumina.Excel.Sheets.Addon>(Plugin.ClientState.ClientLanguage);
         if (!MatchesEquipmentWarning(prompt, rows.GetRowOrDefault(2436)?.Text.ToString())
             && !MatchesEquipmentWarning(prompt, rows.GetRowOrDefault(11502)?.Text.ToString()))
-            return LimsaWarningStep.Unowned;
+            return SalvagerWarningStep.Unowned;
 
         var proceed = warning->ConfirmCheckBox;
-        if (limsaEquipWarning is { Confirmed: true } || proceed == null)
-            return LimsaWarningStep.Wait;
+        if (salvagerEquipWarning is { Confirmed: true } || proceed == null)
+            return SalvagerWarningStep.Wait;
         if (!proceed->IsChecked)
         {
-            if (limsaEquipWarning.HasValue || !proceed->IsEnabled)
-                return LimsaWarningStep.Wait;
+            if (salvagerEquipWarning.HasValue || !proceed->IsEnabled)
+                return SalvagerWarningStep.Wait;
             var owner = proceed->AtkComponentButton.AtkComponentBase.OwnerNode;
             click = FindShopConfirmationClick(&warning->AtkUnitBase, owner == null ? null : &owner->AtkResNode, 3);
-            return click == null ? LimsaWarningStep.Wait : LimsaWarningStep.CheckProceed;
+            return click == null ? SalvagerWarningStep.Wait : SalvagerWarningStep.CheckProceed;
         }
 
         var affirmative = warning->YesButton;
         if (affirmative == null || !affirmative->IsEnabled)
-            return LimsaWarningStep.Wait;
+            return SalvagerWarningStep.Wait;
         var affirmativeOwner = affirmative->AtkComponentBase.OwnerNode;
         click = FindShopConfirmationClick(&warning->AtkUnitBase,
             affirmativeOwner == null ? null : &affirmativeOwner->AtkResNode, 0);
-        return click == null ? LimsaWarningStep.Wait : LimsaWarningStep.Confirm;
+        return click == null ? SalvagerWarningStep.Wait : SalvagerWarningStep.Confirm;
     }
 
     internal static bool MatchesEquipmentWarning(string? prompt, string? expected)
@@ -2477,10 +2478,10 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
 
         // The custom tier popup can return without an EventHandlerSelector target.
         // Only the sheet-backed menu reached by the verified exchange can be cancelled.
-        if (!textVisible || featherOffer is not { NpcId: 1006005 } offer
+        if (!textVisible || featherOffer is not { } offer
             || !ShopMenuRouteResolver.IsSilverFeatherExchange(offer)
             || offer.CallbackPath is not [var parent, { Kind: ShopMenuPathStepKind.TopicSelectShop, HandlerId: var shopId }]
-            || shopId != offer.ShopId || !OwnsLimsaSalvagerInteraction())
+            || shopId != offer.ShopId || !OwnsSalvagerInteraction(offer))
             return null;
         if (!menu->IsReady)
             return requireReady ? null : menu;
@@ -2495,8 +2496,8 @@ internal sealed unsafe class DalamudShopPurchaseRuntime(
         var owner = (shopUiCharacter, shopUiTerritory, shopUiNpc, shopUiNpcBaseId);
         var current = (CharacterId, CurrentTerritoryId, target?.GameObjectId ?? 0, target?.BaseId ?? 0);
         var labels = popup.Entries.Select(entry => entry.Text).ToArray();
-        return ShopMenuRouteResolver.TryResolveLimsaSalvagerTopicIndex(
-            parent, owner, current, offer.ShopName, tierLabels, labels, out _) ? menu : null;
+        return ShopMenuRouteResolver.TryResolveSalvagerTopicIndex(
+            offer.NpcId, parent, owner, current, offer.ShopName, tierLabels, labels, out _) ? menu : null;
     }
 
     private static bool MatchesExchangeBinding(AtkUnitBase* exchange, nint addon, uint addonId, nint receiver)
