@@ -1,6 +1,7 @@
-Upcoming
+## 2026-12-25 - 2.2.0.4 - Cenote routing and dependency update
 
 - **Fixed door routing after passage in Cenote Ja Ja Gural.** Map openers skip the other doors in a room once ADS guides them through the selected door.
+- **Updated ECommons to 3.2.1.15.** The bundled dependency uses the current ClientStructs placeholder signature.
 
 ## 2026-12-25 - 2.2.0.3 - Silver Chocobo Feather exchanges
 
