@@ -256,7 +256,7 @@ public sealed partial class ExecutionService
         if (pluginInterface is null)
             return new(false, null, "No plugin host is available.");
         var loaded = pluginInterface.InstalledPlugins.Where(plugin => plugin.IsLoaded
-            && plugin.InternalName is "BossMod" or "BossModReborn").ToArray();
+            && plugin.InternalName is "BossMod" or "BossModReborn" or "GmcBossMod").ToArray();
         if (!loaded.Any(plugin => plugin.InternalName == "BossMod"))
             return new(false, null, "VBM is not loaded.");
         if (loaded.Length != 1 || loaded[0].InternalName != "BossMod")

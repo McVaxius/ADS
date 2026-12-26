@@ -173,7 +173,7 @@ public sealed class BmrReflectionService : IDisposable
         }
     }
 
-    private static bool SupportsDeathPresetOverride(string name) => name is "BossModReborn" or "GodMod";
+    private static bool SupportsDeathPresetOverride(string name) => name is "BossModReborn" or "GmcBossMod" or "GodMod";
 
     private void OnActivePluginsChanged(IActivePluginsChangedEventArgs args)
     {
@@ -934,8 +934,8 @@ public sealed class BmrReflectionService : IDisposable
 
     internal static bool? ApplyMaxLoadDistanceViaIpc(IDalamudPluginInterface ipc, object config, float value)
     {
-        var loaded = ipc.InstalledPlugins.Where(p => p.IsLoaded && p.InternalName is "BossMod" or "BossModReborn").ToArray();
-        if (loaded.Length != 1 || loaded[0].InternalName != "BossModReborn")
+        var loaded = ipc.InstalledPlugins.Where(p => p.IsLoaded && p.InternalName is "BossMod" or "BossModReborn" or "GmcBossMod").ToArray();
+        if (loaded.Length != 1 || loaded[0].InternalName is not ("BossModReborn" or "GmcBossMod"))
             return null;
         var call = ipc.GetIpcSubscriber<List<string>, bool, List<string>>("BossMod.Configuration");
         if (!call.HasFunction)
@@ -1078,6 +1078,7 @@ public sealed class BmrReflectionService : IDisposable
         return string.Equals(name, "BossMod Reborn", StringComparison.OrdinalIgnoreCase)
                || string.Equals(name, "BossModReborn", StringComparison.OrdinalIgnoreCase)
                || string.Equals(internalName, "BossModReborn", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(internalName, "GmcBossMod", StringComparison.OrdinalIgnoreCase)
                || string.Equals(internalName, "BossmodReborn", StringComparison.OrdinalIgnoreCase)
                || (name.Contains("BossMod", StringComparison.OrdinalIgnoreCase)
                    && name.Contains("Reborn", StringComparison.OrdinalIgnoreCase));

@@ -245,7 +245,7 @@ public sealed partial class ExecutionService
         if (pi is null)
             return new(true, null, "No plugin host is available.");
         var loaded = pi.InstalledPlugins.Where(plugin => plugin.IsLoaded
-            && plugin.InternalName is "BossMod" or "BossModReborn").ToArray();
+            && plugin.InternalName is "BossMod" or "BossModReborn" or "GmcBossMod").ToArray();
         if (loaded.Length == 0)
             return new(false, null, string.Empty);
         if (loaded.Length != 1)

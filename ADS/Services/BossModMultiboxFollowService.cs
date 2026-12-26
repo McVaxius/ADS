@@ -1513,6 +1513,7 @@ public sealed class BossModMultiboxFollowService
                || string.Equals(name, "BossModReborn", StringComparison.OrdinalIgnoreCase)
                || string.Equals(internalName, "BossMod", StringComparison.OrdinalIgnoreCase)
                || string.Equals(internalName, "BossModReborn", StringComparison.OrdinalIgnoreCase)
+               || string.Equals(internalName, "GmcBossMod", StringComparison.OrdinalIgnoreCase)
                || string.Equals(internalName, "BossmodReborn", StringComparison.OrdinalIgnoreCase)
                || (name.Contains("BossMod", StringComparison.OrdinalIgnoreCase)
                    && name.Contains("Reborn", StringComparison.OrdinalIgnoreCase));
