@@ -1,6 +1,6 @@
-## Unreleased
+## 2026-12-26 - 2.3.0.0 - Combat setup guidance
 
-- Recognize the combat backend bundled in God Mod Companion for encounter and movement controls.
+- **Updated combat setup.** Boss Mod Reborn tools point to God Mod Companion when its combat backend is missing.
 
 ## 2026-12-25 - 2.2.0.4 - Cenote routing and dependency update
 

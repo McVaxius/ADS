@@ -523,14 +523,14 @@ public sealed class BmrReflectionService : IDisposable
         {
             SetStatusLocked(BuildDisabledStatus(bmrInstalled
                 ? "Reflection tools disabled."
-                : "BossMod Reborn not found; reflection tools disabled."));
+                : "Install or enable God Mod Companion to use the Boss Mod Reborn reflection tools."));
             LogAvailabilityChange(lastStatus);
             return;
         }
 
         if (exposedPlugin is null)
         {
-            SetStatusLocked(BuildUnavailableStatus(null, false, "BossMod Reborn not found."));
+            SetStatusLocked(BuildUnavailableStatus(null, false, "Install or enable God Mod Companion to use its Boss Mod Reborn backend."));
             LogAvailabilityChange(lastStatus);
             return;
         }

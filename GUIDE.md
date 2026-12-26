@@ -251,7 +251,7 @@ install the managed one.
 
 The selected rules use public encounter object IDs from
 [BossMod](https://github.com/awgil/ffxiv_bossmod/tree/master/BossMod.Modules/RealmReborn/Alliance)
-and [BossMod Reborn](https://github.com/FFXIV-CombatReborn/BossModReborn/tree/main/BossMod/Modules/RealmReborn/Alliance),
+and BossMod Reborn,
 and Labyrinth shortcut IDs/positions from
 [AutoDuty's Labyrinth path](https://github.com/ffxivcode/AutoDuty/blob/master/AutoDuty/Paths/%28174%29%20The%20Labyrinth%20of%20the%20Ancients.json),
 reviewed again against pinned source on 2026-10-22. The public sheet identities agree with the scopes above.
