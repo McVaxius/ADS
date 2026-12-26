@@ -173,7 +173,23 @@ public sealed class BmrReflectionService : IDisposable
         }
     }
 
-    private static bool SupportsDeathPresetOverride(string name) => name is "BossModReborn" or "GmcBossMod" or "GodMod";
+    internal const string BundledHost = "BMRVariantLoader";
+
+    internal static object? GetBundledBossMod(IDalamudPluginInterface ipc)
+    {
+        try
+        {
+            var call = ipc.GetIpcSubscriber<object?>("BMRVariantLoader.Suite.GetBundledBackend.v1");
+            return call.HasFunction ? call.InvokeFunc() : null;
+        }
+        catch { return null; }
+    }
+
+    private object? ResolveProviderInstance(IExposedPlugin provider)
+        => provider.InternalName == BundledHost ? GetBundledBossMod(pluginInterface)
+            : GetLocalPlugin(provider) is { } local ? GetFieldValue(local, "instance") : null;
+
+    private static bool SupportsDeathPresetOverride(string name) => name is "BossModReborn" or "GmcBossMod" or "GodMod" or BundledHost;
 
     private void OnActivePluginsChanged(IActivePluginsChangedEventArgs args)
     {
@@ -195,8 +211,12 @@ public sealed class BmrReflectionService : IDisposable
 
             try
             {
-                var localPlugin = GetLocalPlugin(provider);
-                var instance = localPlugin is null ? null : GetFieldValue(localPlugin, "instance");
+                var instance = ResolveProviderInstance(provider);
+                if (instance is null && provider.InternalName == BundledHost)
+                {
+                    dutyDeathPresetProvidersChanged = true;
+                    continue;
+                }
                 var rotationManager = instance?.GetType().Assembly.GetType("BossMod.Autorotation.RotationModuleManager");
                 var config = rotationManager?.GetField("Config", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
                 var setting = config?.GetType().GetField("ClearPresetOnDeath");
@@ -622,6 +642,11 @@ public sealed class BmrReflectionService : IDisposable
 
     private IExposedPlugin? FindBmrPlugin()
     {
+        if (GetBundledBossMod(pluginInterface) != null)
+        {
+            var owner = pluginInterface.InstalledPlugins.FirstOrDefault(plugin => plugin.InternalName == BundledHost);
+            if (owner != null) return owner;
+        }
         var now = DateTime.UtcNow;
         if (cachedBmrPlugin is not null && now < cachedBmrPluginExpiresUtc && LooksLikeBmr(cachedBmrPlugin))
             return cachedBmrPlugin;
@@ -646,14 +671,7 @@ public sealed class BmrReflectionService : IDisposable
         context = default!;
         error = string.Empty;
 
-        var localPlugin = GetLocalPlugin(exposedPlugin);
-        if (localPlugin is null)
-        {
-            error = "Could not reflect Dalamud LocalPlugin from exposed plugin.";
-            return false;
-        }
-
-        var instance = GetFieldValue(localPlugin, "instance");
+        var instance = ResolveProviderInstance(exposedPlugin);
         if (instance is null)
         {
             error = "BossMod Reborn plugin instance not available yet.";
@@ -935,7 +953,8 @@ public sealed class BmrReflectionService : IDisposable
     internal static bool? ApplyMaxLoadDistanceViaIpc(IDalamudPluginInterface ipc, object config, float value)
     {
         var loaded = ipc.InstalledPlugins.Where(p => p.IsLoaded && p.InternalName is "BossMod" or "BossModReborn" or "GmcBossMod").ToArray();
-        if (loaded.Length != 1 || loaded[0].InternalName is not ("BossModReborn" or "GmcBossMod"))
+        if (loaded.Length == 0 ? GetBundledBossMod(ipc) == null
+            : loaded.Length != 1 || loaded[0].InternalName is not ("BossModReborn" or "GmcBossMod"))
             return null;
         var call = ipc.GetIpcSubscriber<List<string>, bool, List<string>>("BossMod.Configuration");
         if (!call.HasFunction)

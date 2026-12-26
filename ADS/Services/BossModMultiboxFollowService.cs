@@ -1032,14 +1032,9 @@ public sealed class BossModMultiboxFollowService
             return false;
         }
 
-        var localPlugin = GetLocalPlugin(exposedPlugin);
-        if (localPlugin is null)
-        {
-            status = "Could not reflect Dalamud LocalPlugin from BossMod/VBM.";
-            return false;
-        }
-
-        var instance = GetFieldValue(localPlugin, "instance");
+        var instance = exposedPlugin.InternalName == BmrReflectionService.BundledHost
+            ? BmrReflectionService.GetBundledBossMod(pluginInterface)
+            : GetLocalPlugin(exposedPlugin) is { } local ? GetFieldValue(local, "instance") : null;
         if (instance is null)
         {
             status = "BossMod/VBM plugin instance not available yet.";
@@ -1493,6 +1488,11 @@ public sealed class BossModMultiboxFollowService
 
     private IExposedPlugin? FindBossModPlugin()
     {
+        if (BmrReflectionService.GetBundledBossMod(pluginInterface) != null)
+        {
+            var owner = pluginInterface.InstalledPlugins.FirstOrDefault(plugin => plugin.InternalName == BmrReflectionService.BundledHost);
+            if (owner != null) return owner;
+        }
         foreach (var plugin in pluginInterface.InstalledPlugins)
         {
             if (LooksLikeBossMod(plugin))

@@ -246,15 +246,16 @@ public sealed partial class ExecutionService
             return new(true, null, "No plugin host is available.");
         var loaded = pi.InstalledPlugins.Where(plugin => plugin.IsLoaded
             && plugin.InternalName is "BossMod" or "BossModReborn" or "GmcBossMod").ToArray();
-        if (loaded.Length == 0)
+        var bundled = loaded.Length == 0 ? BmrReflectionService.GetBundledBossMod(pi) : null;
+        if (loaded.Length == 0 && bundled == null)
             return new(false, null, string.Empty);
-        if (loaded.Length != 1)
+        if (loaded.Length > 1)
             return new(true, null, "BossMod IPC provider is ambiguous.");
 
-        var kind = loaded[0].InternalName == "BossMod" ? CrystalTowerMovementProvider.BossMod : CrystalTowerMovementProvider.BossModReborn;
-        var local = FindInteractionVbmLocalPlugin(loaded[0], loaded[0].GetType().Assembly, 4, new(ReferenceEqualityComparer.Instance));
-        var provider = local is null ? null : ReadInteractionVbmMember(local, "instance");
-        var assembly = local is null ? null : ReadInteractionVbmMember(local, "Assembly") as Assembly;
+        var kind = bundled == null && loaded[0].InternalName == "BossMod" ? CrystalTowerMovementProvider.BossMod : CrystalTowerMovementProvider.BossModReborn;
+        var local = bundled == null ? FindInteractionVbmLocalPlugin(loaded[0], loaded[0].GetType().Assembly, 4, new(ReferenceEqualityComparer.Instance)) : null;
+        var provider = bundled ?? (local is null ? null : ReadInteractionVbmMember(local, "instance"));
+        var assembly = bundled?.GetType().Assembly ?? (local is null ? null : ReadInteractionVbmMember(local, "Assembly") as Assembly);
         if (provider is null || assembly is null || provider.GetType().Assembly != assembly)
             return new(true, null, "The live provider instance is unreadable.");
         const BindingFlags statics = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;

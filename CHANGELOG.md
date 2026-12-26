@@ -1,6 +1,6 @@
 ## Unreleased
 
-- Recognize the God Mod Companion Backend for BossMod encounters and movement.
+- Recognize the combat backend bundled in God Mod Companion for encounter and movement controls.
 
 ## 2026-12-25 - 2.2.0.4 - Cenote routing and dependency update
 
