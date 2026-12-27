@@ -94,15 +94,8 @@ public sealed class MainWindow : PositionedWindow, IDisposable
         using var structuralBackground = MaterialSkin.StructuralBackgroundStyle();
         FinalizePendingWindowPlacement();
 
-        if (AdsPresentation.IsMaterial) AdsPresentation.Panel(DrawHeader, ImGui.GetID(""));
-        else DrawHeader();
         if (MaterialTheme.Current.IsLcars) plugin.Appearance.DrawLcarsQuickPreferences();
-        ImGui.Spacing();
-        DrawActionRow();
-        ImGui.Spacing();
-        DrawCompactStateStrip();
-        ImGui.Spacing();
-        DrawTabs();
+        DrawTabs(ImGui.GetID(""));
     }
 
     private void DrawHeader()
@@ -191,7 +184,7 @@ public sealed class MainWindow : PositionedWindow, IDisposable
         ImGui.PopStyleVar();
     }
 
-    private void DrawTabs()
+    private void DrawTabs(uint ownerId)
     {
         var framePadding = ImGui.GetStyle().FramePadding;
         ImGui.PushStyleVar(ImGuiStyleVar.FramePadding,
@@ -205,29 +198,46 @@ public sealed class MainWindow : PositionedWindow, IDisposable
 
         if (WindowLayout.Tab(L("Overview"), MaterialIcon.Home))
         {
-            DrawScrollableTabContent("ADSOverviewTabContent", DrawOverview);
+            DrawScrollableTabContent("ADSOverviewTabContent", () => DrawOverview(ownerId));
             ImGui.EndTabItem();
         }
 
         if (WindowLayout.Tab(L("Duties"), MaterialIcon.List))
         {
-            DrawScrollableTabContent("ADSDutiesTabContent", DrawDutyCatalog);
+            DrawScrollableTabContent("ADSDutiesTabContent", () => DrawSecondaryTab(ownerId, DrawDutyCatalog));
             ImGui.EndTabItem();
         }
 
         if (WindowLayout.Tab(L("Tools"), MaterialIcon.Wrench))
         {
-            DrawScrollableTabContent("ADSToolsTabContent", DrawTools);
+            DrawScrollableTabContent("ADSToolsTabContent", () => DrawSecondaryTab(ownerId, DrawTools));
             ImGui.EndTabItem();
         }
 
         if (WindowLayout.Tab(L("Diagnostics"), MaterialIcon.Chart))
         {
-            DrawScrollableTabContent("ADSDiagnosticsTabContent", DrawDiagnostics);
+            DrawScrollableTabContent("ADSDiagnosticsTabContent", () => DrawSecondaryTab(ownerId, DrawDiagnostics));
             ImGui.EndTabItem();
         }
 
         ImGui.EndTabBar();
+    }
+
+    private void DrawSecondaryTab(uint ownerId, Action content)
+    {
+        ImGuiP.PushOverrideID(ownerId);
+        try
+        {
+            if (AdsPresentation.IsMaterial) AdsPresentation.Panel(DrawHeader, ownerId);
+            else DrawHeader();
+            ImGui.Spacing();
+            DrawActionRow(ownerId);
+            ImGui.Spacing();
+            DrawCompactStateStrip();
+        }
+        finally { ImGui.PopID(); }
+        ImGui.Spacing();
+        content();
     }
 
     private static void DrawScrollableTabContent(string id, Action draw)
@@ -241,8 +251,10 @@ public sealed class MainWindow : PositionedWindow, IDisposable
         ImGui.EndChild();
     }
 
-    private void DrawOverview()
+    private void DrawOverview(uint ownerId)
     {
+        DrawActionRow(ownerId, overview: true);
+        ImGui.Spacing();
         using var overviewStyle = new MaterialStyleScope();
         overviewStyle.Style(ImGuiStyleVar.CellPadding, new Vector2(7, 0) * MaterialTheme.Metrics.Scale);
         var context = plugin.DutyContextService.Current;
@@ -254,53 +266,62 @@ public sealed class MainWindow : PositionedWindow, IDisposable
             : null;
         var activeLayer = plugin.ObjectPriorityRuleService.GetActiveLayerName(context) ?? T("Unknown");
         var columns = ImGui.GetContentRegionAvail().X >= (AdsPresentation.Compact ? 640f : 880f) * ImGuiHelpers.GlobalScale ? 2 : 1;
-        if (!ImGui.BeginTable("ADSOverviewCards", columns, ImGuiTableFlags.SizingStretchSame))
+        if (!ImGui.BeginTable("ADSOverviewCards", columns, ImGuiTableFlags.SizingStretchProp))
             return;
-        ImGui.TableNextRow();
-        ImGui.TableSetColumnIndex(0);
-        DrawCard("ADSCurrentDutyCard", MaterialIcon.Document, T("Current Duty"), T("Information about the current duty and plugin state."), () =>
+        ImGui.TableSetupColumn("Objective and duty", ImGuiTableColumnFlags.WidthStretch, .64f);
+        if (columns == 2) ImGui.TableSetupColumn("Options and warnings", ImGuiTableColumnFlags.WidthStretch, .36f);
+        ImGui.TableNextColumn();
+        DrawCard("ADSPlannerCard", MaterialIcon.Settings, T("CURRENT OBJECTIVE"), T("Current objective and execution behaviour."), () =>
         {
-            string[] labels = [T("Duty"), T("Family"), T("Catalog"), T("Maturity"), T("Instanced / Catalog"), T("MSQ"), T("Unsafe Transition")];
-            if (!BeginDetailTable("ADSOverviewDuty", AdsPresentation.Compact ? 0.42f : 0.39f, labels))
-                return;
-            DrawDetailRow(labels[0], GetCurrentDutyLabel(context));
-            DrawDetailRow(labels[1], dutyDisplay is not null ? Display(dutyDisplay.FilterLabel) : T("Uncatalogued"));
-            DrawDetailRow(labels[2], currentDuty is not null ? T("MATCHED") : T("NO ROW"));
-            DrawDetailRow(labels[3], currentDuty is not null ? Display(DutyMaturityDisplayCatalog.GetClearanceLabel(currentDuty.ClearanceStatus)) : T("No catalog row"));
-            DrawDetailRow(labels[4], T("{0} / {1}", T(context.InInstancedDuty ? "YES" : "NO"), T(context.HasCatalogMetadata ? "YES" : "NO")));
-            DrawDetailRow(labels[5], T(currentDuty is not null && currentDuty.IsMainScenario ? "YES" : "NO"));
-            DrawDetailRow(labels[6], T(context.IsUnsafeTransition ? "YES" : "NO"));
-            ImGui.EndTable();
-        });
-        if (columns == 1)
-            ImGui.TableNextRow();
-        ImGui.TableSetColumnIndex(columns == 1 ? 0 : 1);
-        DrawCard("ADSPlannerCard", MaterialIcon.Settings, T("Planner And Execution"), T("Current objective and execution behaviour."), () =>
-        {
-            string[] labels = [T("Ownership"), T("Execution Phase"), T("Planner Mode"), DetailLabel("Objective kind: {0}"), DetailLabel("Objective: {0}"), DetailLabel("Explanation: {0}"), DetailLabel("Status: {0}"), DetailLabel("Loot automation: {0}")];
-            if (BeginDetailTable("ADSOverviewExecution", AdsPresentation.Compact ? 0.33f : 0.38f, labels))
+            using (plugin.Fonts.Push(AdsPresentation.Compact ? UiFontRole.CompactTitle : UiFontRole.PluginName))
+                MaterialText.TextWrapped(string.IsNullOrWhiteSpace(planner.TargetName) ? Display(planner.Objective) : planner.TargetName);
+            var objectiveKind = Display(planner.ObjectiveKind.ToString());
+            using (plugin.Fonts.Push(UiFontRole.Caption))
             {
-                DrawDetailRow(labels[0], Display(execution.CurrentMode.ToString()));
-                DrawDetailRow(labels[1], Display(execution.CurrentPhase.ToString()));
-                DrawDetailRow(labels[2], Display(planner.Mode.ToString()));
-                DrawDetailRow(labels[3], Display(planner.ObjectiveKind.ToString()));
-                DrawDetailRow(labels[4], Display(planner.Objective));
-                DrawDetailRow(labels[5], Display(planner.Explanation));
-                DrawDetailRow(labels[6], Display(execution.LastStatus));
-                DrawDetailRow(labels[7], Display(plugin.LootAutomationService.Status));
+                if (planner.TargetDistance.HasValue || planner.TargetVerticalDelta.HasValue)
+                    MaterialText.TextWrapped(objectiveKind + " · " + T("Target distance / vertical: {0} / {1}",
+                        planner.TargetDistance?.ToString("0.0", Culture) ?? "-", planner.TargetVerticalDelta?.ToString("0.0", Culture) ?? "-"));
+                else MaterialText.TextWrapped(objectiveKind);
+            }
+            MaterialText.TextWrapped(Display(planner.Explanation));
+            ImGui.Dummy(new Vector2(0, 6 * MaterialTheme.Metrics.Scale));
+            if (ImGui.BeginTable("ADSOverviewExecution", 3, ImGuiTableFlags.SizingStretchProp | ImGuiTableFlags.NoSavedSettings))
+            {
+                ImGui.TableSetupColumn("Phase", ImGuiTableColumnFlags.WidthStretch, 2);
+                ImGui.TableSetupColumn("Mode", ImGuiTableColumnFlags.WidthStretch, 1);
+                ImGui.TableSetupColumn("Loot", ImGuiTableColumnFlags.WidthStretch, 1);
+                ImGui.TableNextRow();
+                DrawOverviewCell(0, "EXECUTION PHASE", Display(execution.CurrentPhase.ToString()));
+                DrawOverviewCell(1, "Planner Mode", Display(planner.Mode.ToString()));
+                DrawOverviewCell(2, DetailLabel("Loot automation: {0}"), Display(plugin.LootAutomationService.Status), translateLabel: false);
                 ImGui.EndTable();
             }
-            if (planner.TargetDistance.HasValue || planner.TargetVerticalDelta.HasValue)
-                MaterialText.TextWrapped(T("Target distance / vertical: {0} / {1}", planner.TargetDistance?.ToString("0.0", Ui.Culture) ?? "-", planner.TargetVerticalDelta?.ToString("0.0", Ui.Culture) ?? "-"));
+            MaterialText.TextWrapped(Display(execution.LastStatus));
+            if (!string.IsNullOrWhiteSpace(planner.TargetName) && planner.TargetName != planner.Objective)
+                MaterialText.TextWrapped(T("Objective: {0}", Display(planner.Objective)));
         });
 
-        ImGui.TableNextRow();
-        ImGui.TableSetColumnIndex(0);
+        DrawCard("ADSCurrentDutyCard", MaterialIcon.Document, T("Duty details"), T("Information about the current duty and plugin state."), () =>
+        {
+            if (!ImGui.BeginTable("ADSOverviewDuty", 3, ImGuiTableFlags.SizingStretchSame | ImGuiTableFlags.NoSavedSettings))
+                return;
+            ImGui.TableNextRow();
+            DrawOverviewCell(0, "Catalog", currentDuty is not null ? T("MATCHED") : T("NO ROW"));
+            DrawOverviewCell(1, "Maturity", currentDuty is not null ? Display(DutyMaturityDisplayCatalog.GetClearanceLabel(currentDuty.ClearanceStatus)) : T("No catalog row"));
+            DrawOverviewCell(2, "MSQ", T(currentDuty is not null && currentDuty.IsMainScenario ? "YES" : "NO"));
+            ImGui.TableNextRow();
+            DrawOverviewCell(0, "Instanced / Catalog", T("{0} / {1}", T(context.InInstancedDuty ? "YES" : "NO"), T(context.HasCatalogMetadata ? "YES" : "NO")));
+            DrawOverviewCell(1, "Unsafe Transition", T(context.IsUnsafeTransition ? "YES" : "NO"));
+            DrawOverviewCell(2, "Family", dutyDisplay is not null ? Display(dutyDisplay.FilterLabel) : T("Uncatalogued"));
+            ImGui.EndTable();
+        }, trailingGap: columns == 1);
+
+        ImGui.TableNextColumn();
         DrawCard("ADSActiveOptionsCard", MaterialIcon.Sliders, T("Active Options"), T("Key options currently in effect."), () =>
         {
             string[] optionLabels = [T("Active preset"), T("Consider treasure coffers in planner"), T("Treasure door frame recovery"),
                 T("Enable BMRAI/VBM in regular duties"), T("Preview equipment before selling")];
-            if (BeginDetailTable("ADSActiveOptionSummary", .5f, optionLabels))
+            if (BeginDetailTable("ADSActiveOptionSummary", .72f, optionLabels))
             {
                 DrawDetailRow(optionLabels[0], plugin.ObjectPriorityRuleService.ActivePresetName);
                 DrawDetailRow(optionLabels[1], T(plugin.Configuration.ConsiderTreasureCoffers ? "ON" : "OFF"));
@@ -309,7 +330,6 @@ public sealed class MainWindow : PositionedWindow, IDisposable
                 DrawDetailRow(optionLabels[4], T(plugin.Configuration.GearSaleConfirmationEnabled ? "ON" : "OFF"));
                 ImGui.EndTable();
             }
-            if (WindowLayout.SmallButton(L("Settings"))) plugin.OpenConfigUi();
             if (!MaterialText.CollapsingHeader(L("Details"))) return;
             string[] labels = [T("Treasure coffers"), T("Loot"), T("Object rules"), T("Dialog rules"), T("Layer")];
             if (!BeginDetailTable("ADSOverviewOptions", AdsPresentation.Compact ? 0.395f : 0.38f, labels))
@@ -320,10 +340,7 @@ public sealed class MainWindow : PositionedWindow, IDisposable
             DrawDetailRow(labels[3], plugin.DialogYesNoRuleService.ActiveRuleCount.ToString());
             DrawDetailRow(labels[4], activeLayer);
             ImGui.EndTable();
-        }, trailingGap: columns == 1);
-        if (columns == 1)
-            ImGui.TableNextRow();
-        ImGui.TableSetColumnIndex(columns == 1 ? 0 : 1);
+        }, settingsShortcut: true);
         DrawCard("ADSWarningCard", MaterialIcon.Warning, T("Warnings"), T("Important information and potential issues."), () =>
         {
             if (context.InInstancedDuty && !execution.IsOwned)
@@ -343,7 +360,7 @@ public sealed class MainWindow : PositionedWindow, IDisposable
         ImGui.EndTable();
     }
 
-    private void DrawCard(string id, MaterialIcon icon, string title, string description, Action draw, bool trailingGap = true)
+    private void DrawCard(string id, MaterialIcon icon, string title, string description, Action draw, bool trailingGap = true, bool settingsShortcut = false)
     {
         using var cardStyle = new MaterialStyleScope();
         cardStyle.Style(ImGuiStyleVar.ItemSpacing, new Vector2(ImGui.GetStyle().ItemSpacing.X, 0));
@@ -362,9 +379,16 @@ public sealed class MainWindow : PositionedWindow, IDisposable
                         if (MaterialTheme.Current.IsLcars || MaterialTheme.Current.IsCyberpunk)
                             MaterialSkin.Heading(MaterialTheme.Current.IsCyberpunk ? title.ToUpper(Ui.Culture) : title,
                                 icon == MaterialIcon.Warning ? 3 : 1);
-                        else MaterialText.Text(title);
+                        else MaterialText.TextWrapped(title);
                     }
                     if (ImGui.IsItemHovered()) MaterialText.SetTooltip(description);
+                    if (settingsShortcut)
+                    {
+                        var buttonWidth = WindowLayout.ButtonMinimum(L("Settings"));
+                        var extra = ImGui.GetContentRegionAvail().X - ImGui.GetItemRectSize().X - buttonWidth;
+                        if (extra >= ImGui.GetStyle().ItemSpacing.X) ImGui.SameLine(0, extra);
+                        if (WindowLayout.SmallButton(L("Settings"))) plugin.OpenConfigUi();
+                    }
                     ImGui.Dummy(new Vector2(0, AdsPresentation.Compact ? 4 : 8) * MaterialTheme.Metrics.Scale);
                     ImGui.PushStyleVar(ImGuiStyleVar.CellPadding, new Vector2(8f, AdsPresentation.Compact ? 2 : 4) * ImGuiHelpers.GlobalScale);
                     try { draw(); }
@@ -422,10 +446,14 @@ public sealed class MainWindow : PositionedWindow, IDisposable
         finally { ImGui.PopTextWrapPos(); }
     }
 
-    private static void DrawOverviewCell(int column, string label, string value)
+    private static void DrawOverviewCell(int column, string label, string value, bool translateLabel = true)
     {
         ImGui.TableSetColumnIndex(column);
-        MaterialText.TextDisabled(T(label));
+        using (var style = new MaterialStyleScope())
+        {
+            style.Color(ImGuiCol.Text, MaterialTheme.Current.Colors.OnSurfaceVariant);
+            MaterialText.TextWrapped(translateLabel ? T(label) : label);
+        }
         MaterialText.TextWrapped(value);
     }
 
@@ -612,9 +640,10 @@ public sealed class MainWindow : PositionedWindow, IDisposable
         MaterialText.TextWrapped(T("BMRAI/VBM reason: {0}", Display(follow.BmraiFollowCommandStatus)));
     }
 
-    private void DrawActionRow()
+    private void DrawActionRow(uint ownerId, bool overview = false)
     {
-        var inInstancedDuty = plugin.DutyContextService.Current.InInstancedDuty;
+        var context = plugin.DutyContextService.Current;
+        var inInstancedDuty = context.InInstancedDuty;
         var execution = plugin.ExecutionService;
         AdsPresentation.Panel(() =>
         {
@@ -624,7 +653,7 @@ public sealed class MainWindow : PositionedWindow, IDisposable
                 + WindowLayout.ButtonMinimum(L("Leave"), MaterialIcon.DoorExit)
                 + WindowLayout.ButtonMinimum(L("Guided Setup"), MaterialIcon.Document)
                 + WindowLayout.ButtonMinimum(L("More actions")) + ImGui.GetStyle().ItemSpacing.X * 3;
-            var columns = ImGui.GetContentRegionAvail().X >= actionsWidth + 380 * MaterialTheme.Metrics.Scale ? 2 : 1;
+            var columns = ImGui.GetContentRegionAvail().X >= actionsWidth + (overview ? 245 : 380) * MaterialTheme.Metrics.Scale ? 2 : 1;
             if (!ImGui.BeginTable("ADSPrimaryActions", columns, ImGuiTableFlags.SizingStretchProp)) return;
             try
             {
@@ -632,12 +661,25 @@ public sealed class MainWindow : PositionedWindow, IDisposable
                 if (columns == 2) ImGui.TableSetupColumn("Actions", ImGuiTableColumnFlags.WidthFixed, actionsWidth);
                 ImGui.TableNextColumn();
                 var summaryTop = ImGui.GetCursorPosY();
-                if (MaterialTheme.Current.IsCyberpunk) MaterialSkin.Heading(T("OWNERSHIP"));
-                else MaterialText.TextDisabled(T("OWNERSHIP"));
-                using (plugin.Fonts.Push(AdsPresentation.Compact ? UiFontRole.BodyStrong : UiFontRole.PluginName))
-                    MaterialText.Text(Display(execution.CurrentMode.ToString()));
-                MaterialText.TextWrapped(T(execution.IsOwned ? "Current objective and execution behaviour."
-                    : "ADS observes by default. Duty operations become active only after you explicitly grant ownership."));
+                if (overview)
+                {
+                    using (plugin.Fonts.Push(AdsPresentation.Compact ? UiFontRole.CompactTitle : UiFontRole.PluginName))
+                        MaterialText.TextWrapped(GetCurrentDutyLabel(context));
+                    var ownership = AdsPresentation.OwnershipSummary(execution.CurrentMode);
+                    var family = context.CurrentDuty is { } duty ? Display(DutyCategoryDisplayCatalog.Get(duty.Category).FilterLabel) : string.Empty;
+                    MaterialText.TextWrapped(string.IsNullOrEmpty(family) ? ownership : ownership + "   ·   " + family);
+                    if (!execution.IsOwned && ImGui.IsItemHovered())
+                        MaterialText.SetTooltip(T("ADS observes by default. Duty operations become active only after you explicitly grant ownership."));
+                }
+                else
+                {
+                    if (MaterialTheme.Current.IsCyberpunk) MaterialSkin.Heading(T("OWNERSHIP"));
+                    else MaterialText.TextDisabled(T("OWNERSHIP"));
+                    using (plugin.Fonts.Push(AdsPresentation.Compact ? UiFontRole.BodyStrong : UiFontRole.PluginName))
+                        MaterialText.Text(Display(execution.CurrentMode.ToString()));
+                    MaterialText.TextWrapped(T(execution.IsOwned ? "Current objective and execution behaviour."
+                        : "ADS observes by default. Duty operations become active only after you explicitly grant ownership."));
+                }
                 var summaryHeight = ImGui.GetCursorPosY() - summaryTop;
                 if (columns == 2)
                 {
@@ -676,12 +718,24 @@ public sealed class MainWindow : PositionedWindow, IDisposable
                             if ((execution.IsOwned || !inInstancedDuty) && WindowLayout.Button(L("Start Inside"), icon: MaterialIcon.Play)) plugin.StartDutyFromInside();
                             if (WindowLayout.Button(L("Resume"), icon: MaterialIcon.Refresh)) plugin.ResumeDutyFromInside();
                         }
+                        if (overview)
+                        {
+                            ImGuiP.PushOverrideID(ownerId);
+                            var supportId = ImGui.GetID("ADSHeader");
+                            ImGui.PopID();
+                            ImGuiP.PushOverrideID(supportId);
+                            try
+                            {
+                                if (WindowLayout.Button(L("Support on Ko-fi"), icon: MaterialIcon.Heart)) plugin.OpenUrl(PluginInfo.SupportUrl);
+                            }
+                            finally { ImGui.PopID(); }
+                        }
                     }
                     finally { ImGui.PopID(); ImGui.EndPopup(); }
                 }
             }
             finally { ImGui.EndTable(); }
-        }, ImGui.GetID(""), emphasis: true);
+        }, ownerId, emphasis: true);
     }
 
     internal bool DrawActionButton(string label, string caption, string id, Vector4? color = null)

@@ -1,6 +1,7 @@
 using ADS.Localization;
 using AethertekUI;
 using System.Numerics;
+using ADS.Models;
 using ADS.Services;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
@@ -99,7 +100,6 @@ public sealed class QuickControlWindow : PositionedWindow, IDisposable
         DrawStatusSummary();
         ImGui.Spacing();
         DrawPrimaryActions();
-        ImGui.Separator();
         ImGui.Spacing();
 
         if (WindowLayout.Header(Ui.L("Tools"), MaterialIcon.Wrench, ImGuiTreeNodeFlags.DefaultOpen, tight: true))
@@ -121,48 +121,71 @@ public sealed class QuickControlWindow : PositionedWindow, IDisposable
 
     private void DrawStatusSummary()
     {
-        AdsPresentation.QuickStatus(plugin.Fonts.Push,
-            Ui.T("{0} / {1}", Ui.Display(plugin.ExecutionService.CurrentMode.ToString()), Ui.Display(plugin.ExecutionService.CurrentPhase.ToString())),
-            Ui.Display(plugin.ExecutionService.LastStatus));
+        var execution = plugin.ExecutionService;
+        AdsPresentation.QuickStatus(plugin.Fonts.Push, AdsPresentation.OwnershipSummary(execution.CurrentMode),
+            Ui.Display(execution.CurrentPhase.ToString()), Ui.Display(execution.LastStatus));
     }
 
     private void DrawPrimaryActions()
     {
         var inInstancedDuty = plugin.DutyContextService.Current.InInstancedDuty;
         using var actionStyle = new MaterialStyleScope();
-        actionStyle.Style(ImGuiStyleVar.CellPadding, new Vector2(0, 4) * MaterialTheme.Metrics.Scale);
+        actionStyle.Style(ImGuiStyleVar.CellPadding, Vector2.Zero);
         if (!ImGui.BeginTable("ADSQuickPrimaryActions", 1, ImGuiTableFlags.SizingStretchSame)) return;
         try
         {
             ImGui.TableNextColumn();
-            if (AdsPresentation.QuickAction(plugin.Fonts, Ui.T("Start Outside"), Ui.T("Prepare and start"), "Start Outside", MaterialTheme.Current.Colors.Primary))
-                plugin.StartDutyFromOutside();
+            var primary = MaterialTheme.Current.Colors.Primary;
+            DrawActionGroup(
+                [("Start Outside", "Prepare and start", () => plugin.StartDutyFromOutside(), true, primary),
+                 ("Start Inside", "Start in current duty", () => plugin.StartDutyFromInside(), inInstancedDuty, primary)]);
             ImGui.TableNextColumn();
-            ImGui.BeginDisabled(!inInstancedDuty);
-            try
-            {
-                if (AdsPresentation.QuickAction(plugin.Fonts, Ui.T("Start Inside"), Ui.T("Start in current duty"), "Start Inside", MaterialTheme.Current.Colors.Primary))
-                    plugin.StartDutyFromInside();
-                ImGui.TableNextColumn();
-                if (AdsPresentation.QuickAction(plugin.Fonts, Ui.T("Resume"), Ui.T("Continue execution"), "Resume")) plugin.ResumeDutyFromInside();
-                ImGui.TableNextColumn();
-                if (AdsPresentation.QuickAction(plugin.Fonts, Ui.T("Leave"), Ui.T("Leave current duty"), "Leave")) plugin.LeaveDuty();
-            }
-            finally { ImGui.EndDisabled(); }
-            ImGui.TableNextColumn();
-            if (AdsPresentation.QuickAction(plugin.Fonts, Ui.T("Stop"), Ui.T("Halt execution"), "Stop", AdsPresentation.Rgb(0xBE172A))) plugin.StopOwnership();
+            DrawActionGroup(
+                [("Resume", "Continue execution", () => plugin.ResumeDutyFromInside(), inInstancedDuty, null),
+                 ("Leave", "Leave current duty", () => plugin.LeaveDuty(), inInstancedDuty, null),
+                 ("Stop", "Halt execution", () => plugin.StopOwnership(), true, AdsPresentation.Rgb(0xBE172A))]);
         }
         finally { ImGui.EndTable(); }
+    }
+
+    private void DrawActionGroup((string Id, string Caption, Action Invoke, bool Enabled, Vector4? Fill)[] actions)
+    {
+        var gap = ImGui.GetStyle().ItemSpacing.X;
+        var available = ImGui.GetContentRegionAvail().X;
+        var width = MathF.Floor((available - (actions.Length - 1) * gap) / actions.Length);
+        var fits = actions.All(action => AdsPresentation.QuickActionMinimum(plugin.Fonts, Ui.T(action.Id), Ui.T(action.Caption)) <= width);
+        for (var index = 0; index < actions.Length; index++)
+        {
+            var action = actions[index];
+            if (fits && index > 0) ImGui.SameLine();
+            ImGui.BeginDisabled(!action.Enabled);
+            try
+            {
+                if (AdsPresentation.QuickAction(plugin.Fonts, Ui.T(action.Id), Ui.T(action.Caption), action.Id, action.Fill,
+                    fits ? width : -1, actions.Length == 3 ? 24 : 28))
+                    action.Invoke();
+            }
+            finally { ImGui.EndDisabled(); }
+        }
     }
 
     private void DrawToolShortcuts()
     {
         using var shortcutFont = plugin.Fonts.Push(UiFontRole.Caption);
+        using var controls = MaterialControls.Push(MaterialControlContext.Dense);
         using var shortcutStyle = new MaterialStyleScope();
         shortcutStyle.Style(ImGuiStyleVar.FramePadding, new Vector2(AdsPresentation.Compact ? 6 : 10, AdsPresentation.Compact ? 2 : 7) * MaterialTheme.Metrics.Scale);
-        shortcutStyle.Style(ImGuiStyleVar.CellPadding, new Vector2(MaterialTheme.Metrics.Scale, 0));
-        shortcutStyle.Style(ImGuiStyleVar.ItemSpacing, new Vector2(8, 0) * MaterialTheme.Metrics.Scale);
-        var columns = ToolColumns();
+        shortcutStyle.Style(ImGuiStyleVar.CellPadding, new Vector2(3, 1) * MaterialTheme.Metrics.Scale);
+        (string Label, MaterialIcon Icon)[] shortcuts =
+        [
+            ("Loot", MaterialIcon.Chest), ("Inventory", MaterialIcon.Backpack), ("Rules", MaterialIcon.List),
+            ("Objects", MaterialIcon.Cube), ("Dialogs", MaterialIcon.Chat), ("Update", MaterialIcon.Refresh),
+            ("Shop Lists", MaterialIcon.Cart),
+        ];
+        var widest = shortcuts.Max(shortcut => WindowLayout.ButtonMinimum(Ui.L(shortcut.Label), shortcut.Icon))
+            + ImGui.GetStyle().CellPadding.X * 2;
+        var available = ImGui.GetContentRegionAvail().X;
+        var columns = Math.Clamp((int)(available / widest), 1, available >= 336 * MaterialTheme.Metrics.Scale ? 3 : 2);
         if (!ImGui.BeginTable("ADSQuickToolShortcuts", columns, ImGuiTableFlags.SizingStretchSame)) return;
         try
         {
@@ -207,8 +230,7 @@ public sealed class QuickControlWindow : PositionedWindow, IDisposable
 
     private static int ToolColumns()
     {
-        var labels = new[] { Ui.L("Loot"), Ui.L("Inventory"), Ui.L("Rules"), Ui.L("Objects"), Ui.L("Dialogs"), Ui.L("Update"), Ui.L("Shop Lists"),
-            Ui.L("Enable {0}", "QSTcomp"), Ui.L("Disable {0}", "QSTcomp"), Ui.L("Enable {0}", "HealBot"), Ui.L("Disable {0}", "HealBot"),
+        var labels = new[] { Ui.L("Enable {0}", "QSTcomp"), Ui.L("Disable {0}", "QSTcomp"), Ui.L("Enable {0}", "HealBot"), Ui.L("Disable {0}", "HealBot"),
             Ui.L("Enable {0}", "AutoDuty"), Ui.L("Disable {0}", "AutoDuty") };
         var width = labels.Max(label => WindowLayout.ButtonMinimum(label, MaterialIcon.Play)) + ImGui.GetStyle().CellPadding.X * 2;
         return Math.Clamp((int)(ImGui.GetContentRegionAvail().X / width), 1, 2);

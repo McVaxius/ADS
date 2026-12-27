@@ -1,3 +1,8 @@
+## 2026-12-26 - Compact Controls and Overview (2.4.0.0)
+
+- **Updated ADS Controls.** The Mini groups duty actions and shortcuts separately. The Companion strip and Details stay reachable as the window narrows.
+- **Updated Overview.** Duty details and actions sit beside the current objective and run options when space allows.
+
 ## 2026-12-26 - 2.3.0.0 - Combat setup guidance
 
 - **Updated combat setup.** Boss Mod Reborn tools point to God Mod Companion when its combat backend is missing.

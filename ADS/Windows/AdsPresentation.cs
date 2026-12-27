@@ -1,5 +1,6 @@
 using System.Numerics;
 using ADS.Localization;
+using ADS.Models;
 using AethertekUI;
 using AethertekUI.Dalamud;
 using Dalamud.Bindings.ImGui;
@@ -160,13 +161,31 @@ internal static class AdsPresentation
         }
     }
 
-    internal static void QuickStatus(Func<UiFontRole, IDisposable> pushFont, string headline, string status)
+    internal static string OwnershipSummary(OwnershipMode mode) => mode switch
+    {
+        OwnershipMode.OwnedStartOutside => Ui.T("Owned") + " · " + Ui.T("Start Outside"),
+        OwnershipMode.OwnedStartInside => Ui.T("Owned") + " · " + Ui.T("Start Inside"),
+        OwnershipMode.OwnedResumeInside => Ui.T("Owned") + " · " + Ui.T("Resume"),
+        _ => Ui.Display(mode.ToString()),
+    };
+
+    internal static void QuickStatus(Func<UiFontRole, IDisposable> pushFont, string headline, string phase, string status)
     {
         using var style = new MaterialStyleScope();
         style.Style(ImGuiStyleVar.ItemSpacing, new Vector2(0, 2) * MaterialTheme.Metrics.Scale);
         Surface(() =>
         {
+            var width = ImGui.GetContentRegionAvail().X;
+            float phaseWidth;
+            using (pushFont(UiFontRole.Caption)) phaseWidth = MaterialText.Measure(phase).X;
             using (pushFont(UiFontRole.BodyStrong)) MaterialText.TextWrapped(headline);
+            var headlineWidth = ImGui.GetItemRectSize().X;
+            using (pushFont(UiFontRole.Caption))
+            {
+                if (headlineWidth + phaseWidth + 8 * MaterialTheme.Metrics.Scale <= width)
+                    ImGui.SameLine(0, width - headlineWidth - phaseWidth);
+                MaterialText.TextWrapped(phase);
+            }
             using (pushFont(UiFontRole.Body)) MaterialText.TextWrapped(status);
         }, ImGui.GetID(""), Compact ? 40 : 64, new Vector2(Compact ? 6 : 12, Compact ? 4 : 8), true);
     }
@@ -186,10 +205,18 @@ internal static class AdsPresentation
     internal static bool Action(Func<UiFontRole, IDisposable> pushFont, string label, string caption, string id, Vector4? fill = null)
         => ActionCore(pushFont, label, caption, id, fill, ControlHeight);
 
-    internal static bool QuickAction(UiFonts fonts, string label, string caption, string id, Vector4? fill = null)
-        => ActionCore(fonts.Push, label, caption, id, fill, Compact ? 28 : 60);
+    internal static float QuickActionMinimum(UiFonts fonts, string label, string caption)
+    {
+        if (!Compact) return ActionMinimum(fonts.Push, label, caption);
+        using var font = fonts.Push(UiFontRole.CompactAction);
+        return MaterialText.Measure(label).X + 32 * MaterialTheme.Metrics.Scale;
+    }
 
-    private static bool ActionCore(Func<UiFontRole, IDisposable> pushFont, string label, string caption, string id, Vector4? fill, float height)
+    internal static bool QuickAction(UiFonts fonts, string label, string caption, string id, Vector4? fill, float width, float compactHeight)
+        => ActionCore(fonts.Push, label, caption, id, fill, Compact ? compactHeight : 60, width, quick: true);
+
+    private static bool ActionCore(Func<UiFontRole, IDisposable> pushFont, string label, string caption, string id, Vector4? fill, float height,
+        float requestedWidth = -1, bool quick = false)
     {
         var scale = MaterialTheme.Metrics.Scale;
         var colors = MaterialTheme.Current.Colors;
@@ -209,7 +236,7 @@ internal static class AdsPresentation
             style.Color(ImGuiCol.Border, fill ?? MaterialLcars.Lilac);
             style.Style(ImGuiStyleVar.FrameBorderSize, 1.5f * scale);
         }
-        var width = MaterialLayout.FitNextItemWidth(-1f, ActionMinimum(pushFont, label, caption));
+        var width = requestedWidth > 0 ? requestedWidth : MaterialLayout.FitNextItemWidth(-1f, ActionMinimum(pushFont, label, caption));
         if (Compact)
         {
             using var font = pushFont(UiFontRole.CompactAction);
@@ -226,8 +253,9 @@ internal static class AdsPresentation
             drawing.PushClipRect(start, end, true);
             try
             {
-                MaterialIcons.Draw(iconCompact, start + new Vector2(8 * scale, (end.Y - start.Y - 18 * scale) * .5f), 18 * scale, foregroundCompact);
-                MaterialText.AddText(drawing, new(start.X + 32 * scale, start.Y + (end.Y - start.Y - text.Y) * .5f), MaterialCanvas.Color(foregroundCompact), label);
+                var iconSize = (quick ? 15 : 18) * scale;
+                MaterialIcons.Draw(iconCompact, start + new Vector2((quick ? 6 : 8) * scale, (end.Y - start.Y - iconSize) * .5f), iconSize, foregroundCompact);
+                MaterialText.AddText(drawing, new(start.X + (quick ? 26 : 32) * scale, start.Y + (end.Y - start.Y - text.Y) * .5f), MaterialCanvas.Color(foregroundCompact), label);
             }
             finally { drawing.PopClipRect(); }
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled)) MaterialText.SetTooltip(label + "\n" + caption);

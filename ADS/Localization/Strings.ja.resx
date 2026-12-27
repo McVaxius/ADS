@@ -11777,4 +11777,6 @@
   <data name="Highlight contrast" xml:space="preserve"><value>ハイライトのコントラスト</value></data>
   <data name="Makes controls and selection states more distinct." xml:space="preserve"><value>コントロールや選択状態をより見分けやすくします。</value></data>
   <data name="ADS is fully disabled in this area." xml:space="preserve"><value>このエリアではADSは完全に無効です。</value></data>
+  <data name="CURRENT OBJECTIVE" xml:space="preserve"><value>現在の目標</value></data>
+  <data name="Duty details" xml:space="preserve"><value>コンテンツ詳細</value></data>
 </root>
