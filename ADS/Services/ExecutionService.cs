@@ -3955,11 +3955,34 @@ public sealed partial class ExecutionService
             targetVerticalDelta);
         var waitBeforeInteractSeconds = effectiveRule?.WaitAtDestinationSeconds ?? 0f;
         var waitAfterInteractSeconds = effectiveRule?.WaitAfterInteractSeconds ?? 0f;
+        var interactionCoordinates = observedInteractable.Classification is InteractableClass.Required or InteractableClass.Expendable
+            ? effectiveRule?.WorldCoordinates
+            : null;
+        var hasInteractionPosition = !string.IsNullOrWhiteSpace(interactionCoordinates);
+        if (hasInteractionPosition)
+        {
+            if (!ObjectPriorityRuleService.TryParseWorldCoordinates(interactionCoordinates!, out var interactionPosition))
+            {
+                StopMovementAssists();
+                SetPhase(ExecutionPhase.ReadyForInteractableObjective,
+                    $"{prefix} {observedInteractable.Name} has an invalid interaction position. Enter a world X,Y,Z point in Coords.");
+                return;
+            }
 
-        var preferredApproachPoint = BuildPreferredInteractApproachPoint(playerPosition.Value, gameObject.Position);
+            if (Vector3.DistanceSquared(playerPosition.Value, interactionPosition) > PreferredInteractArrivalRange * PreferredInteractArrivalRange)
+            {
+                ResetInteractArrivalWait();
+                TryBeginNavigation(gameObject.GameObjectId, interactionPosition, context: context);
+                SetPhase(ExecutionPhase.NavigatingToInteractableObjective,
+                    $"{prefix} Moving to the configured interaction position for {observedInteractable.Name}.");
+                return;
+            }
+        }
+
         if (TrySkipStuckTreasureCoffer(observedInteractable, targetHorizontalDistance, prefix))
             return;
 
+        var preferredApproachPoint = BuildPreferredInteractApproachPoint(playerPosition.Value, gameObject.Position);
         var interactionReach = GetInteractionReach(targetDistance, player!.HitboxRadius, gameObject.HitboxRadius);
         var interactionPolicy = GetInteractionAttemptPolicy(IsCloseInteractRecoveryArmedFor(observedInteractable));
         var usingCloseRangeInteractFallback = interactionPolicy.AllowCloseXzFallback
@@ -3967,6 +3990,14 @@ public sealed partial class ExecutionService
             && ShouldUseCloseRangeInteractFallback(observedInteractable, targetHorizontalDistance, targetVerticalDelta);
         if (interactionReach > interactionPolicy.AttemptRange && !usingCloseRangeInteractFallback)
         {
+            if (hasInteractionPosition)
+            {
+                StopMovementAssists();
+                SetPhase(ExecutionPhase.ReadyForInteractableObjective,
+                    $"{prefix} {observedInteractable.Name} is out of reach from its configured interaction position.");
+                return;
+            }
+
             TryBeginNavigation(gameObject.GameObjectId, preferredApproachPoint, isTreasureCoffer, context);
             if (isTreasureCoffer && !AreTreasureCoffersEnabled(context))
             {
@@ -4150,7 +4181,9 @@ public sealed partial class ExecutionService
         if (cancellationGeneration != interactionCancellationGeneration)
             return;
         nextInteractAttemptUtc = now + InteractAttemptCooldown;
-        if (targetDistance > PreferredInteractArrivalRange)
+        if (hasInteractionPosition)
+            lastInteractGameObjectId = observedInteractable.GameObjectId;
+        else if (targetDistance > PreferredInteractArrivalRange)
         {
             if (usingCloseRangeInteractFallback)
             {

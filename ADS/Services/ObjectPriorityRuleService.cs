@@ -1951,7 +1951,7 @@ public sealed class ObjectPriorityRuleService
         return true;
     }
 
-    private static bool TryParseWorldCoordinates(string value, out Vector3 coordinates)
+    internal static bool TryParseWorldCoordinates(string value, out Vector3 coordinates)
     {
         coordinates = default;
         var parts = value.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -1960,7 +1960,8 @@ public sealed class ObjectPriorityRuleService
 
         if (!float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var x)
             || !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var y)
-            || !float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z))
+            || !float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var z)
+            || !float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z))
         {
             return false;
         }

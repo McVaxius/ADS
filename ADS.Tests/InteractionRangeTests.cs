@@ -8,6 +8,42 @@ namespace ADS.Tests;
 public sealed class InteractionRangeTests
 {
     [Theory]
+    [InlineData(InteractableClass.Required, "0,2,0", 0, true, false)]
+    [InlineData(InteractableClass.Expendable, "0,2,0", 0, true, false)]
+    [InlineData(InteractableClass.Required, "0,2,0", 2, false, true)]
+    [InlineData(InteractableClass.Expendable, "0,2,0", 2, false, true)]
+    [InlineData(InteractableClass.Required, "", 1, false, true)]
+    [InlineData(InteractableClass.Required, "0,NaN,0", 1, false, false)]
+    public void ConfiguredInteractPositionGatesDispatchInThreeDimensions(
+        InteractableClass classification, string coordinates, float playerY, bool navigate, bool interact)
+    {
+        using var fixture = new HyperFixatedTargetExecutionTests.Fixture(new Vector3(0, playerY, 0),
+            includeObservationMemory: true, initialRules: new ObjectPriorityRuleManifest
+            {
+                Rules = [new()
+                {
+                    ObjectKind = "EventObj", ObjectName = "Lift Lever", Classification = classification.ToString(),
+                    WorldCoordinates = coordinates, Priority = 0,
+                }],
+            });
+        var context = TestDutyContextFactory.Create();
+        var leverPosition = new Vector3(0, 1, 0);
+        fixture.AddMonster(95, "Lift Lever", leverPosition);
+        var lever = Observed("lever:95", 95, "Lift Lever", leverPosition, classification,
+            Dalamud.Game.ClientState.Objects.Enums.ObjectKind.EventObj);
+        var dispatches = 0;
+        fixture.Execution.QueryInteractionDialog = () => false;
+        fixture.Execution.DispatchInteractionOverride = _ => { ++dispatches; return true; };
+        Commit(fixture.Execution, lever, classification == InteractableClass.Required
+            ? PlannerObjectiveKind.RequiredInteractable : PlannerObjectiveKind.ExpendableInteractable);
+
+        Advance(fixture.Execution, context, lever);
+
+        Assert.Equal(navigate, fixture.Commands.Contains("/vnav moveto 0.00 2.00 0.00"));
+        Assert.Equal(interact ? 1 : 0, dispatches);
+    }
+
+    [Theory]
     [InlineData(5, 20)]
     [InlineData(2, 60)]
     public void CutsceneResumesTheExactRemainingInteractionBudget(int remainingSeconds, int cutsceneSeconds)

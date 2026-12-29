@@ -1,3 +1,7 @@
+## 2026-12-29 - 2.4.0.1 - Interaction Positions
+
+- **Added interaction positions.** Enter world XYZ in **Coords** on a Required or Expendable object rule to make ADS walk to that spot before using the object. Leave it empty to use the normal approach.
+
 ## 2026-12-26 - 2.4.0.0 - Compact Controls and Overview
 
 - **Updated ADS Controls.** The Mini groups duty actions and shortcuts separately. The Companion strip and Details stay reachable as the window narrows.

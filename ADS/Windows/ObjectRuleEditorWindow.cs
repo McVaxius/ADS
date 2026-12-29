@@ -2014,7 +2014,7 @@ public sealed class ObjectRuleEditorWindow : PositionedWindow, IDisposable
                     {
                         DrawFieldCue(semantics, rule, GetCoordinateSemanticsField(rule));
                         var unifiedCoordinates = GetUnifiedCoordinatesValue(rule);
-                        if (EditTextCell("##Coords", unifiedCoordinates, 48, out var editedCoordinates))
+                        if (EditTextCell("##Coords", unifiedCoordinates, 96, out var editedCoordinates))
                         {
                             SetUnifiedCoordinatesValue(rule, editedCoordinates);
                             rowChanged = true;
@@ -2159,8 +2159,8 @@ public sealed class ObjectRuleEditorWindow : PositionedWindow, IDisposable
         DrawHeaderCell(7, "Match", "Exact or substring name matching.");
         DrawHeaderCell(8, "Class", "Planner/execution behavior override such as Required, CombatFriendly, TreasureDoor, BossFight, MapXzDestination, MapXzForceMarch, XYZ, or XYZForceMarch. ForceMarch rows are generic authored bypass destinations, not mounted-only rows.");
         DrawHeaderCell(9, "Layer", "Live map/sub-area filter. If set, this rule only applies on that active layer. Use a live map name like Forecastle or a map row id.");
-        DrawHeaderCell(10, "Coords", "Single coordinate field. Enter `a,b` for map X,Z and `a,b,c` for world X,Y,Z. On manual destination rows this is the destination point. On ordinary rows this is the physical object selector.");
-        DrawHeaderCell(11, "R", "Optional positional-match radius for ordinary rows only. Blank/0 means no explicit radius and falls back to 6y when Coords is populated. Manual destination rows ignore this field.");
+        DrawHeaderCell(10, "Coords", "For Required or Expendable interactables, enter world X,Y,Z where the player should stand. Leave it blank for the normal approach. To also match a specific object location, put its map X,Z or world X,Y,Z before >. Manual destination rows use Coords as the destination. Other object rows use Coords to match the object's location.");
+        DrawHeaderCell(11, "R", "Optional radius for matching an object's position. Blank or zero uses 6y when an object selector is present. This radius does not change the player's interaction position.");
         DrawHeaderCell(12, "Pri", "Lower wins. Manual destinations can intentionally beat worse live progression interactables if you give them the better priority.");
         DrawHeaderCell(13, "Y", "Priority vertical radius gate. Zero means no Y gate.");
         DrawHeaderCell(14, "Dist", "Optional max distance gate. Zero/blank means no distance cap.");
@@ -2191,6 +2191,7 @@ public sealed class ObjectRuleEditorWindow : PositionedWindow, IDisposable
     private static string GetCoordinateSemanticsField(ObjectPriorityRule rule)
     {
         if (IsCardinalHoldRule(rule)
+            || RuleSemanticsCatalog.SupportsInteractionPosition(rule.Classification)
             || string.Equals(rule.Classification, nameof(InteractableClass.XYZ), StringComparison.OrdinalIgnoreCase)
             || string.Equals(rule.Classification, nameof(InteractableClass.XYZForceMarch), StringComparison.OrdinalIgnoreCase)
             || string.Equals(rule.DestinationType, "XYZ", StringComparison.OrdinalIgnoreCase))
@@ -2218,7 +2219,11 @@ public sealed class ObjectRuleEditorWindow : PositionedWindow, IDisposable
         if (IsManualDestinationRule(rule))
             return !string.IsNullOrWhiteSpace(rule.WorldCoordinates) ? rule.WorldCoordinates : rule.MapCoordinates;
 
-        return !string.IsNullOrWhiteSpace(rule.ObjectWorldCoordinates) ? rule.ObjectWorldCoordinates : rule.ObjectMapCoordinates;
+        var objectSelector = !string.IsNullOrWhiteSpace(rule.ObjectWorldCoordinates) ? rule.ObjectWorldCoordinates : rule.ObjectMapCoordinates;
+        if (!RuleSemanticsCatalog.SupportsInteractionPosition(rule.Classification))
+            return objectSelector;
+
+        return string.IsNullOrWhiteSpace(objectSelector) ? rule.WorldCoordinates : $"{objectSelector} > {rule.WorldCoordinates}".TrimEnd();
     }
 
     private static void SetUnifiedCoordinatesValue(ObjectPriorityRule rule, string value)
@@ -2258,6 +2263,14 @@ public sealed class ObjectRuleEditorWindow : PositionedWindow, IDisposable
             }
 
             return;
+        }
+
+        if (RuleSemanticsCatalog.SupportsInteractionPosition(rule.Classification))
+        {
+            var separator = value.IndexOf('>');
+            rule.WorldCoordinates = separator >= 0 ? NormalizeCoordinateText(value[(separator + 1)..]) : normalized;
+            normalized = separator >= 0 ? NormalizeCoordinateText(value[..separator]) : string.Empty;
+            isWorldCoordinates = CountCoordinateParts(normalized) == 3;
         }
 
         rule.ObjectMapCoordinates = string.Empty;

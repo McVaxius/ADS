@@ -87,7 +87,7 @@ public static class RuleSemanticsCatalog
             [nameof(ObjectPriorityRule.DestinationType)] = "Legacy destination/layer field; avoid for new rows.",
             [nameof(ObjectPriorityRule.Layer)] = "Optional live map/sub-area scope.",
             [nameof(ObjectPriorityRule.MapCoordinates)] = "Manual destination map X,Z.",
-            [nameof(ObjectPriorityRule.WorldCoordinates)] = "Manual destination world X,Y,Z; cardinal rules use X,Z or X,Y,Z with Y ignored.",
+            [nameof(ObjectPriorityRule.WorldCoordinates)] = "World X,Y,Z for a manual destination or the player's interaction position on Required and Expendable rules. Cardinal rules use X,Z or X,Y,Z with Y ignored.",
             [nameof(ObjectPriorityRule.ObjectMapCoordinates)] = "Optional ordinary-object positional selector in map X,Z.",
             [nameof(ObjectPriorityRule.ObjectWorldCoordinates)] = "Optional ordinary-object positional selector in world X,Y,Z.",
             [nameof(ObjectPriorityRule.ObjectMatchRadius)] = "Optional ordinary-object positional-match radius.",
@@ -106,9 +106,9 @@ public static class RuleSemanticsCatalog
         ObjectEntry(nameof(InteractableClass.Follow), "Follow", "Follow a moving friendly anchor.", "Use matching live BattleNpc as movement anchor.", "Follow Cid or another moving BattleNpc.", waits: false),
         ObjectEntry(nameof(InteractableClass.BossFight), "BossFight", "Commit combat targeting to a known boss.", "Prioritize matching live BattleNpc as boss target.", "Prefer a boss over nearby trash.", waits: false),
         ObjectEntry(nameof(InteractableClass.HyperFixatedAttackTarget), "HyperFixatedAttackTarget", "Give one solo-duty BattleNpc absolute target focus.", "Acquire FrenRider's hyper-focus lease, hard-target the exact live BattleNpc, and approach to 2.0y.", "Focus a user-configured solo-duty boulder or Trachtoum target.", waits: false),
-        ObjectEntry(nameof(InteractableClass.Required), "Required", "Make an interactable required progression.", "Treat matching object as required progression.", "Use a lift lever or required terminal.", waits: true),
+        ObjectEntry(nameof(InteractableClass.Required), "Required", "Make an interactable required progression.", "Treat matching object as required progression. Enter world X,Y,Z in Coords to make ADS stand there before interacting.", "Approach a lift lever from a small platform.", waits: true),
         ObjectEntry(nameof(InteractableClass.Optional), "Optional", "Use an interactable only when stronger truth is absent.", "Treat matching object as optional progression.", "Use an optional shortcut.", waits: true),
-        ObjectEntry(nameof(InteractableClass.Expendable), "Expendable", "Retry an interactable until it disappears.", "Retry matching interactable until it disappears.", "Consume firesand or another one-shot object.", waits: true),
+        ObjectEntry(nameof(InteractableClass.Expendable), "Expendable", "Retry an interactable until it disappears.", "Retry matching interactable until it disappears. Enter world X,Y,Z in Coords to require that standing position on every attempt.", "Consume firesand or another one-shot object.", waits: true),
         ObjectEntry(nameof(InteractableClass.CombatFriendly), "CombatFriendly", "Interact with a friendly target during combat.", "Direct-interact friendly BattleNpc/EventNpc. After a normal settled interaction, ADS suppresses that position until duty reset unless the progression object is explicitly repeatable.", "Talk to a Goblin Pathfinder during combat.", waits: true),
         ObjectEntry(nameof(InteractableClass.TreasureCoffer), "TreasureCoffer", "Treat a matched object as optional treasure.", "Treat matching object as treasure loot.", "Mark a special coffer as treasure.", waits: true),
         ObjectEntry(nameof(InteractableClass.TreasureDoor), "TreasureDoor", "Treat a matched object as a treasure passage.", "Treat matching object as treasure passage.", "Choose a treasure-dungeon door.", waits: true),
@@ -190,6 +190,10 @@ public static class RuleSemanticsCatalog
                 (nameof(ObjectPriorityRule.Priority), RuleFieldUse.Optional),
                 (nameof(ObjectPriorityRule.Notes), RuleFieldUse.Optional)));
 
+    internal static bool SupportsInteractionPosition(string? classification)
+        => string.Equals(classification, nameof(InteractableClass.Required), StringComparison.OrdinalIgnoreCase)
+           || string.Equals(classification, nameof(InteractableClass.Expendable), StringComparison.OrdinalIgnoreCase);
+
     private static RuleClassificationSemantics ObjectEntry(
         string value,
         string label,
@@ -219,6 +223,8 @@ public static class RuleSemanticsCatalog
             (nameof(ObjectPriorityRule.MaxDistance), RuleFieldUse.Optional),
             (nameof(ObjectPriorityRule.Notes), RuleFieldUse.Optional),
         };
+        if (SupportsInteractionPosition(value))
+            fields.Add((nameof(ObjectPriorityRule.WorldCoordinates), RuleFieldUse.Optional));
         if (waits)
         {
             fields.Add((nameof(ObjectPriorityRule.WaitAtDestinationSeconds), RuleFieldUse.Optional));
