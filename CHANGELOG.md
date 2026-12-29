@@ -1,3 +1,7 @@
+## 2026-12-29 - 2.4.0.2 - God Mod navigation
+
+- **Fixed God Mod navigation handoff.** ADS keeps following a running route to its current objective and yields movement to God Mod when combat starts.
+
 ## 2026-12-29 - 2.4.0.1 - Interaction Positions
 
 - **Added interaction positions.** Enter world XYZ in **Coords** on a Required or Expendable object rule to make ADS walk to that spot before using the object. Leave it empty to use the normal approach.

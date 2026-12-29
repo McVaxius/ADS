@@ -1847,6 +1847,12 @@ public sealed partial class ExecutionService
         }
 
         targetManager.Target = gameObject;
+        if (context.InCombat && commandManager.Commands.ContainsKey("/gmai") && ReadNavigationState("BossMod.AI.IsEnabled"))
+        {
+            StopMovementAssists();
+            SetPhase(ExecutionPhase.CombatHold, $"{prefix} Engaged {observedMonster.Name}; God Mod owns combat movement.");
+            return;
+        }
         if (planner.ObjectiveKind == PlannerObjectiveKind.BossFightMonster && context.InCombat)
         {
             if (IsBossFightCombatGhosted(observedMonster))
@@ -6096,8 +6102,16 @@ public sealed partial class ExecutionService
         }
 
         var now = TimerUtcNow;
-        if (navigationActive && !mapFlagNavigationActive && movementTargetGameObjectId == gameObjectId && now < nextNavigationCommandUtc)
-            return true;
+        if (navigationActive && !mapFlagNavigationActive && movementTargetGameObjectId == gameObjectId)
+        {
+            if (now < nextNavigationCommandUtc)
+                return true;
+            if (commandManager.Commands.ContainsKey("/gmai") && GodModRouteStillActive(destination))
+            {
+                nextNavigationCommandUtc = now + NavigationRetryCooldown;
+                return true;
+            }
+        }
 
         var cancellationGeneration = interactionCancellationGeneration;
         if (TrySendCommand(string.Format(
@@ -6121,6 +6135,30 @@ public sealed partial class ExecutionService
         }
 
         return false;
+    }
+
+    private static bool ReadNavigationState(string endpoint)
+    {
+        try
+        {
+            var ipc = Plugin.PluginInterface.GetIpcSubscriber<bool>(endpoint);
+            return ipc.HasFunction && ipc.InvokeFunc();
+        }
+        catch { return false; }
+    }
+
+    private static bool GodModRouteStillActive(Vector3 destination)
+    {
+        if (ReadNavigationState("vnavmesh.SimpleMove.PathfindInProgress"))
+            return true;
+        if (!ReadNavigationState("vnavmesh.Path.IsRunning"))
+            return false;
+        try
+        {
+            var path = Plugin.PluginInterface.GetIpcSubscriber<List<Vector3>>("vnavmesh.Path.ListWaypoints").InvokeFunc();
+            return path is { Count: > 0 } && Vector3.DistanceSquared(path[^1], destination) <= 4;
+        }
+        catch { return false; }
     }
 
     private bool TryBeginMapFlagNavigation(DutyContextSnapshot context, ulong targetId, DungeonFrontierPoint frontierPoint)
